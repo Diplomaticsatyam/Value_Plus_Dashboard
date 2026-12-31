@@ -160,7 +160,12 @@
 
     .table-wrap { overflow: auto; max-height: min(68vh, 640px); border: 1px solid var(--border-soft); border-radius: 12px; -webkit-overflow-scrolling: touch; contain: layout style; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    thead th { position: sticky; top: 0; z-index: 2; background: linear-gradient(180deg, #edf3fc 0%, #dce7f8 100%); color: var(--brand-blue-dark); font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 10px 12px; border-bottom: 2px solid var(--brand-green); text-align: left; white-space: nowrap; cursor: pointer; }
+    thead th { position: sticky; top: 0; z-index: 2; background: linear-gradient(180deg, #edf3fc 0%, #dce7f8 100%); color: var(--brand-blue-dark); font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 10px 12px; border-bottom: 2px solid var(--brand-green); text-align: left; white-space: nowrap; cursor: pointer; user-select: none; }
+    thead th.draggable-col { cursor: grab; }
+    thead th.draggable-col:active { cursor: grabbing; }
+    thead th.dragging { opacity: 0.55; background: #cfe0fa; }
+    thead th.drag-over-left { box-shadow: inset 3px 0 0 var(--brand-blue-dark); }
+    thead th.drag-over-right { box-shadow: inset -3px 0 0 var(--brand-blue-dark); }
     thead th.num, tbody td.num { text-align: right; }
     tbody tr { content-visibility: auto; contain-intrinsic-size: auto 38px; }
     tbody td { padding: 9px 12px; border-bottom: 1px solid #f1f5f9; white-space: nowrap; color: #1e293b; }
@@ -472,7 +477,7 @@
     const FRANCHISE_API_URL = 'https://script.googleusercontent.com/a/macros/valueplusretail.com/echo?user_content_key=AYwcFurCAtA9WsKHVLL5hYUZDwB8WpEr56MEqxxlnOyrDvZbC3JMnizlY2A7n7Sv83VXq5IlKQVN1lx17hTQpSSeeNBPV19onhBXx-4nIrOwpi7_KebWdc2JnJSoUfi2_DfRM8VfwK8PrcZnW0JYH9CcD6uIK4_4AVkqmNl0JnDu6YRD_oJfhpU1QN6H3RnA_-Ub4LBNPQAh1gqt-hmabueONijkkHzbgOiPuxzzWKQnnZlvg4o3aYz-Nh9STXTT7MvrvEjD7aVHqDaI4TYNv-gdsQEglUYd1RHObOyLd7y0m6RC3ggGpoAwcnIk5je7Gyfi8c0tiSG7doDqoZPtXf4&lib=Mx0eVNh-g_LEE09_a18Rs0dftRaKOJe7L';
     const EXTRA_API_URL = 'https://script.google.com/macros/s/AKfycbwlnu4W0EJf6A8MYF-G5FGxHABXAZidxayoYNMbgVhd7pb30s_qDqALK8E61gwCnsB6/exec';
     const CACHE_KEY = 'sales_live_dashboard_cache_v9';
-    const ADMIN_DESIGNS_KEY = 'sales_live_admin_designs_v5';
+    const ADMIN_DESIGNS_KEY = 'sales_live_admin_designs_v6';
     const ADMIN_PASS = '10021998';
 
     const ALL_HEADERS = ['#', 'InvNo', 'InvDate', 'Branch', 'BranchName', 'Customer Group', 'Cus_Code', 'Cus_Name', 'Brand', 'Item_Group', 'Item No.', 'Item/Service Description', 'ProdDesc', 'CharDesc', 'Capacity', 'Specification', 'EOL', 'Quantity', 'Taxable Value', 'Total Value', 'Type', 'Sales Employee Name'];
@@ -491,6 +496,7 @@
     let currentFiltered = [], showAllCols = false, sortState = { key: 'InvDate', dir: 'desc' }, charts = {}, searchTimer = 0, openMsKey = '';
     let isAdminUnlocked = false, adminStore = loadAdminStore(), draftDesign = cloneDesign(getActiveDesign());
     let editingCalcIdx = -1, draftCalcFilters = [], filterTarget = 'design', editingFilterIdx = -1, draftFilter = null;
+    let draggedAdminColKey = '';
 
     const multiFilters = {
       branch: { containerId: 'ms-branch', label: 'Store / BranchName', allText: 'All stores', field: 'BranchName', source: 'sales', selected: new Set(), selectedNorm: new Set(), options: [] },
@@ -521,7 +527,9 @@
         dimensions: ['BranchName', 'rel:Zone'],
         values: [{ field: 'Total Value', agg: 'SUM', label: 'SUM Total Value', filterOp: 'none', filterVal1: '', filterVal2: '' }],
         filters: [],
-        calculated: [{ fieldId: 'qt_wc4bcucpae', name: 'Tax Amount', dataType: 'currency', displayFormat: 'inr', formula: '[Total Value] - [Taxable Value]', filters: [] }]
+        calculated: [{ fieldId: 'qt_wc4bcucpae', name: 'Tax Amount', dataType: 'currency', displayFormat: 'inr', formula: '[Total Value] - [Taxable Value]', filters: [] }],
+        columnOrder: [],
+        sort: { key: '', dir: 'asc' }
       };
     }
     function loadAdminStore() {
@@ -533,6 +541,8 @@
             p.designs.forEach(d => {
               d.filters = Array.isArray(d.filters) ? d.filters : [];
               d.calculated = Array.isArray(d.calculated) ? d.calculated.map(c => ({ ...c, filters: Array.isArray(c.filters) ? c.filters : [] })) : [];
+              d.columnOrder = Array.isArray(d.columnOrder) ? d.columnOrder : [];
+              d.sort = (d.sort && typeof d.sort === 'object') ? d.sort : { key: '', dir: 'asc' };
             });
             return { enabled: Boolean(p.enabled), activeId: p.activeId || p.designs[0].id, designs: p.designs };
           }
@@ -890,11 +900,100 @@
       tabsEl.querySelectorAll('.design-tab').forEach(btn => btn.addEventListener('click', () => { adminStore.activeId = btn.dataset.id; saveAdminStore(); renderAdminDesignedTable(); }));
     }
 
+    function getOrderedAdminHeaders(design, dims, vals, calcs) {
+      const baseHeaders = [
+        ...dims.map(d => ({ key: `dim:${d}`, label: (d === 'Item/Service Description' ? 'ITEM DESCRIPTION' : d.replace(/^rel:|^ew:/, '')).toUpperCase(), isNum: false })),
+        ...vals.map((v, idx) => ({ key: `v_${idx}`, label: v.label || `${v.agg} ${v.field}`, isNum: true })),
+        ...calcs.map((c, idx) => ({ key: `c_${idx}`, label: c.name || `Calc ${idx + 1}`, isNum: true, calc: c }))
+      ];
+      const savedOrder = Array.isArray(design.columnOrder) ? design.columnOrder : [];
+      if (!savedOrder.length) return baseHeaders;
+      const map = new Map(baseHeaders.map(h => [h.key, h]));
+      const ordered = [];
+      savedOrder.forEach(k => { if (map.has(k)) { ordered.push(map.get(k)); map.delete(k); } });
+      map.forEach(h => ordered.push(h));
+      return ordered;
+    }
+
+    function bindAdminHeaderInteractions(design) {
+      const thead = document.getElementById('adminThead');
+      let didDrag = false;
+
+      thead.querySelectorAll('th').forEach(th => {
+        const key = th.dataset.key;
+
+        th.addEventListener('dragstart', e => {
+          didDrag = true;
+          draggedAdminColKey = key;
+          th.classList.add('dragging');
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', key);
+          }
+        });
+
+        th.addEventListener('dragover', e => {
+          e.preventDefault();
+          if (!draggedAdminColKey || draggedAdminColKey === key) return;
+          const rect = th.getBoundingClientRect();
+          const before = (e.clientX - rect.left) < rect.width / 2;
+          th.classList.toggle('drag-over-left', before);
+          th.classList.toggle('drag-over-right', !before);
+        });
+
+        th.addEventListener('dragleave', () => {
+          th.classList.remove('drag-over-left', 'drag-over-right');
+        });
+
+        th.addEventListener('drop', e => {
+          e.preventDefault();
+          const rect = th.getBoundingClientRect();
+          const insertBefore = (e.clientX - rect.left) < rect.width / 2;
+          th.classList.remove('drag-over-left', 'drag-over-right');
+          const sourceKey = draggedAdminColKey || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+          if (!sourceKey || sourceKey === key) return;
+
+          const currentKeys = [...thead.querySelectorAll('th')].map(el => el.dataset.key);
+          const fromIdx = currentKeys.indexOf(sourceKey);
+          if (fromIdx === -1) return;
+          currentKeys.splice(fromIdx, 1);
+          let toIdx = currentKeys.indexOf(key);
+          if (toIdx === -1) toIdx = currentKeys.length;
+          if (!insertBefore) toIdx += 1;
+          currentKeys.splice(toIdx, 0, sourceKey);
+
+          design.columnOrder = currentKeys;
+          saveAdminStore();
+          renderAdminDesignedTable();
+        });
+
+        th.addEventListener('dragend', () => {
+          draggedAdminColKey = '';
+          thead.querySelectorAll('th').forEach(el => el.classList.remove('dragging', 'drag-over-left', 'drag-over-right'));
+          setTimeout(() => { didDrag = false; }, 60);
+        });
+
+        th.addEventListener('click', () => {
+          if (didDrag) return;
+          const curSort = design.sort || { key: '', dir: 'asc' };
+          const isNum = th.classList.contains('num');
+          if (curSort.key === key) {
+            design.sort = { key, dir: curSort.dir === 'asc' ? 'desc' : 'asc' };
+          } else {
+            design.sort = { key, dir: isNum ? 'desc' : 'asc' };
+          }
+          saveAdminStore();
+          renderAdminDesignedTable();
+        });
+      });
+    }
+
     function renderAdminDesignedTable() {
       const section = document.getElementById('adminDesignedSection');
       if (!adminStore.enabled || !adminStore.designs.length) { section.style.display = 'none'; return; }
       section.style.display = 'block'; renderDesignTabs();
       const design = getActiveDesign();
+      design.sort = (design.sort && typeof design.sort === 'object') ? design.sort : { key: '', dir: 'asc' };
       document.getElementById('adminTableTitle').textContent = design.title || 'Custom Designed Table';
 
       const isExtraOnly = design.joinMode === 'extra_only';
@@ -905,16 +1004,19 @@
       const groups = new Map();
       sourceRows.forEach(r => {
         const key = dims.length ? dims.map(d => String(getRowColValue(r, d) ?? r[d] ?? '')).join(' | ') : '__ALL__';
-        if (!groups.has(key)) { const dimVals = {}; dims.forEach(d => { dimVals[d] = getRowColValue(r, d) ?? r[d] ?? ''; }); groups.set(key, { dimVals, rows: [] }); }
+        if (!groups.has(key)) { const dimVals = {}; dims.forEach(d => { dimVals[`dim:${d}`] = getRowColValue(r, d) ?? r[d] ?? ''; }); groups.set(key, { dimVals, rows: [] }); }
         groups.get(key).rows.push(r);
       });
 
-      const headers = [
-        ...dims.map(d => ({ key: d, label: d.replace(/^rel:|^ew:/, '').toUpperCase(), isNum: false })),
-        ...vals.map((v, idx) => ({ key: `v_${idx}`, label: v.label || `${v.agg} ${v.field}`, isNum: true })),
-        ...calcs.map((c, idx) => ({ key: `c_${idx}`, label: c.name || `Calc ${idx + 1}`, isNum: true, calc: c }))
-      ];
-      document.getElementById('adminThead').innerHTML = `<tr>${headers.map(h => `<th class="${h.isNum ? 'num' : ''}">${esc(h.label)}</th>`).join('')}</tr>`;
+      const headers = getOrderedAdminHeaders(design, dims, vals, calcs);
+      const sortKey = design.sort.key;
+      const sortDir = design.sort.dir === 'desc' ? -1 : 1;
+
+      document.getElementById('adminThead').innerHTML = `<tr>${headers.map(h => {
+        const ind = sortKey === h.key ? (sortDir === 1 ? '▲' : '▼') : '⇅';
+        return `<th class="${h.isNum ? 'num' : ''} draggable-col" draggable="true" data-key="${esc(h.key)}" title="Click to sort • Drag left/right to reorder">${esc(h.label)}<span class="sort-ind">${ind}</span></th>`;
+      }).join('')}</tr>`;
+      bindAdminHeaderInteractions(design);
 
       const outRows = [];
       groups.forEach(g => {
@@ -952,6 +1054,16 @@
         outRows.push(rowObj);
       });
 
+      if (sortKey) {
+        const hMeta = headers.find(h => h.key === sortKey);
+        const isNum = Boolean(hMeta?.isNum);
+        outRows.sort((a, b) => {
+          const av = a[sortKey], bv = b[sortKey];
+          if (isNum) return (toNum(av) - toNum(bv)) * sortDir;
+          return String(av ?? '').localeCompare(String(bv ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * sortDir;
+        });
+      }
+
       const frag = document.createDocumentFragment();
       outRows.forEach(r => { const tr = document.createElement('tr'); tr.innerHTML = headers.map(h => { const v = r[h.key]; if (!h.isNum) return `<td>${esc(v ?? '')}</td>`; return `<td class="num">${esc(h.calc ? formatCalcVal(v, h.calc) : fmtNum(v))}</td>`; }).join(''); frag.appendChild(tr); });
       document.getElementById('adminTbody').replaceChildren(frag);
@@ -959,21 +1071,26 @@
 
     function getDimensionFieldPool(mode) {
       const ewDims = extraHeaders.filter(h => !/month|year/i.test(h)).map(h => 'ew:' + h);
-      const salesDims = ['BranchName', 'Branch', 'Customer Group', 'Cus_Name', 'Brand', 'Item_Group', 'ProdDesc', 'CharDesc', 'Capacity', 'Specification', 'EOL', 'Type', 'Sales Employee Name', 'rel:Zone', 'rel:RetailManager', 'rel:StoreManager'];
+      const salesDims = ['BranchName', 'Branch', 'Customer Group', 'Cus_Name', 'Brand', 'Item_Group', 'Item/Service Description', 'ProdDesc', 'CharDesc', 'Capacity', 'Specification', 'EOL', 'Type', 'Sales Employee Name', 'rel:Zone', 'rel:RetailManager', 'rel:StoreManager'];
       if (mode === 'extra_only') return extraHeaders.filter(h => !/month|year/i.test(h));
       if (mode === 'sales_only') return salesDims;
       return [...salesDims, ...ewDims];
     }
 
+    function formatDimLabel(field) {
+      if (field === 'Item/Service Description') return 'Item Description';
+      return field.replace(/^rel:|^ew:/, '');
+    }
+
     function formatFilterSummary(filters) {
       if (!filters || !filters.length) return '';
-      return filters.map((f, idx) => `${f.name || `Filter ${idx + 1}`}: ${(f.clauses || []).map(c => `${c.mode.toUpperCase()} ${c.field.replace(/^rel:|^ew:/, '')} ${(c.values || []).join(', ')}`).join(' · ')}`).join(' | ');
+      return filters.map((f, idx) => `${f.name || `Filter ${idx + 1}`}: ${(f.clauses || []).map(c => `${c.mode.toUpperCase()} ${formatDimLabel(c.field)} ${(c.values || []).join(', ')}`).join(' · ')}`).join(' | ');
     }
 
     function renderFilterCards() {
       const el = document.getElementById('filterCardsList'), filters = draftDesign.filters || [];
       if (!filters.length) { el.innerHTML = `<div class="meta-line">No dimension filters yet. Click "+ Create Filter".</div>`; return; }
-      el.innerHTML = filters.map((f, idx) => `<div class="calc-card-item"><div><strong>${esc(f.name || `Filter ${idx + 1}`)}</strong><div class="meta-line">${esc((f.clauses || []).map(c => `${c.mode.toUpperCase()} ${c.field.replace(/^rel:|^ew:/, '')} ${(c.values || []).join(', ')}`).join(' · '))}</div></div><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary flt-edit" data-idx="${idx}">Edit</button><button type="button" class="btn-secondary flt-del" data-idx="${idx}">✕</button></div></div>`).join('');
+      el.innerHTML = filters.map((f, idx) => `<div class="calc-card-item"><div><strong>${esc(f.name || `Filter ${idx + 1}`)}</strong><div class="meta-line">${esc((f.clauses || []).map(c => `${c.mode.toUpperCase()} ${formatDimLabel(c.field)} ${(c.values || []).join(', ')}`).join(' · '))}</div></div><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary flt-edit" data-idx="${idx}">Edit</button><button type="button" class="btn-secondary flt-del" data-idx="${idx}">✕</button></div></div>`).join('');
       el.querySelectorAll('.flt-edit').forEach(b => b.addEventListener('click', () => openFilterModal('design', Number(b.dataset.idx))));
       el.querySelectorAll('.flt-del').forEach(b => b.addEventListener('click', () => { draftDesign.filters.splice(Number(b.dataset.idx), 1); renderFilterCards(); }));
     }
@@ -982,7 +1099,7 @@
       const el = document.getElementById('nfFilterCardsList'), badge = document.getElementById('nfFilterBadge');
       badge.textContent = `${draftCalcFilters.length} field filter(s)`;
       if (!draftCalcFilters.length) { el.innerHTML = `<div class="meta-line">No field-level filters. Click "+ Add Filter" to include/exclude dimensions for this formula.</div>`; return; }
-      el.innerHTML = draftCalcFilters.map((f, idx) => `<div class="calc-card-item" style="margin-bottom:6px;padding:7px 10px;"><div><strong style="font-size:12.5px;">${esc(f.name || `Filter ${idx + 1}`)}</strong><div class="meta-line">${esc((f.clauses || []).map(c => `${c.mode.toUpperCase()} ${c.field.replace(/^rel:|^ew:/, '')} ${(c.values || []).join(', ')}`).join(' · '))}</div></div><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary cflt-edit" data-idx="${idx}" style="height:28px;padding:0 9px;font-size:12px;">Edit</button><button type="button" class="btn-secondary cflt-del" data-idx="${idx}" style="height:28px;padding:0 8px;font-size:12px;">✕</button></div></div>`).join('');
+      el.innerHTML = draftCalcFilters.map((f, idx) => `<div class="calc-card-item" style="margin-bottom:6px;padding:7px 10px;"><div><strong style="font-size:12.5px;">${esc(f.name || `Filter ${idx + 1}`)}</strong><div class="meta-line">${esc((f.clauses || []).map(c => `${c.mode.toUpperCase()} ${formatDimLabel(c.field)} ${(c.values || []).join(', ')}`).join(' · '))}</div></div><div style="display:flex;gap:6px;"><button type="button" class="btn-secondary cflt-edit" data-idx="${idx}" style="height:28px;padding:0 9px;font-size:12px;">Edit</button><button type="button" class="btn-secondary cflt-del" data-idx="${idx}" style="height:28px;padding:0 8px;font-size:12px;">✕</button></div></div>`).join('');
       el.querySelectorAll('.cflt-edit').forEach(b => b.addEventListener('click', () => openFilterModal('calc', Number(b.dataset.idx))));
       el.querySelectorAll('.cflt-del').forEach(b => b.addEventListener('click', () => { draftCalcFilters.splice(Number(b.dataset.idx), 1); renderCalcFilterCards(); }));
     }
@@ -998,7 +1115,7 @@
       box.innerHTML = clauses.map((cl, i) => `
         <div class="cf-clause-row" data-i="${i}">
           <select class="cfc-mode"><option value="include" ${cl.mode === 'include' ? 'selected' : ''}>Include</option><option value="exclude" ${cl.mode === 'exclude' ? 'selected' : ''}>Exclude</option></select>
-          <div class="cf-field-badge"><span class="abc">ABC</span><select class="cfc-field" style="border:0;height:32px;background:transparent;padding:0 4px;">${dimPool.map(d => `<option value="${esc(d)}" ${cl.field === d ? 'selected' : ''}>${esc(d.replace(/^rel:|^ew:/, ''))}</option>`).join('')}</select></div>
+          <div class="cf-field-badge"><span class="abc">ABC</span><select class="cfc-field" style="border:0;height:32px;background:transparent;padding:0 4px;">${dimPool.map(d => `<option value="${esc(d)}" ${cl.field === d ? 'selected' : ''}>${esc(formatDimLabel(d))}</option>`).join('')}</select></div>
           <select class="cfc-op"><option value="eq" ${cl.op === 'eq' ? 'selected' : ''}>Equal to (=)</option><option value="neq" ${cl.op === 'neq' ? 'selected' : ''}>Not equal (!=)</option><option value="contains" ${cl.op === 'contains' ? 'selected' : ''}>Contains</option><option value="starts" ${cl.op === 'starts' ? 'selected' : ''}>Starts with</option><option value="in" ${cl.op === 'in' ? 'selected' : ''}>In list</option></select>
           <div class="cf-val-box">${(cl.values || []).map((v, vi) => `<span class="cf-val-chip">${esc(v)}<button type="button" class="cfc-rmv" data-vi="${vi}">×</button></span>`).join('')}<input type="text" class="cf-val-input" list="cfSuggestList" placeholder="Type value & Enter" /></div>
           <div class="cf-logic-wrap">${i < clauses.length - 1 ? `<select class="cfc-logic" style="width:74px;height:34px;"><option value="AND" ${cl.logic === 'AND' ? 'selected' : ''}>AND</option><option value="OR" ${cl.logic === 'OR' ? 'selected' : ''}>OR</option></select>` : `<span class="meta-line" style="padding:0 4px;">AND</span>`}<button type="button" class="btn-secondary cfc-del" style="height:34px;padding:0 10px;">✕</button></div>
@@ -1082,10 +1199,12 @@
       draftDesign = cloneDesign(designObj || getActiveDesign());
       draftDesign.filters = Array.isArray(draftDesign.filters) ? draftDesign.filters : [];
       draftDesign.calculated = Array.isArray(draftDesign.calculated) ? draftDesign.calculated.map(c => ({ ...c, filters: Array.isArray(c.filters) ? c.filters : [] })) : [];
+      draftDesign.columnOrder = Array.isArray(draftDesign.columnOrder) ? draftDesign.columnOrder : [];
+      draftDesign.sort = (draftDesign.sort && typeof draftDesign.sort === 'object') ? draftDesign.sort : { key: '', dir: 'asc' };
       const sel = document.getElementById('designSelector'); sel.innerHTML = adminStore.designs.map(d => `<option value="${esc(d.id)}" ${d.id === draftDesign.id ? 'selected' : ''}>${esc(d.title || d.id)}</option>`).join('');
       document.getElementById('designTableName').value = draftDesign.title || ''; document.getElementById('designJoinMode').value = draftDesign.joinMode || 'right_join';
       const pool = getDimensionFieldPool(draftDesign.joinMode || 'right_join'), numPool = ['Quantity', 'Taxable Value', 'Total Value', ...extraHeaders.filter(h => !/month|year/i.test(h)).map(h => 'ew:' + h)];
-      document.getElementById('dimPickList').innerHTML = pool.map(f => `<label class="col-pick-item"><input type="checkbox" class="adm-dim" value="${esc(f)}" ${(draftDesign.dimensions || []).includes(f) ? 'checked' : ''}/><span>${esc(f.replace(/^rel:|^ew:/, ''))}</span></label>`).join('');
+      document.getElementById('dimPickList').innerHTML = pool.map(f => `<label class="col-pick-item"><input type="checkbox" class="adm-dim" value="${esc(f)}" ${(draftDesign.dimensions || []).includes(f) ? 'checked' : ''}/><span>${esc(formatDimLabel(f))}</span></label>`).join('');
       document.getElementById('valPickList').innerHTML = numPool.map(f => `<label class="col-pick-item"><input type="checkbox" class="adm-val" value="${esc(f)}" ${(draftDesign.values || []).some(v => v.field === f) ? 'checked' : ''}/><span>${esc(f.replace(/^ew:/, 'EW: '))}</span></label>`).join('');
       document.querySelectorAll('.adm-val').forEach(cb => cb.addEventListener('change', () => { const f = cb.value; if (cb.checked) { if (!draftDesign.values.some(v => v.field === f)) draftDesign.values.push({ field: f, agg: 'SUM', label: `SUM ${f.replace(/^ew:/, 'EW: ')}`, filterOp: 'none', filterVal1: '', filterVal2: '' }); } else { draftDesign.values = draftDesign.values.filter(v => v.field !== f); } renderValueConfigList(); }));
       renderValueConfigList(); renderFilterCards(); renderCalcCards(); document.getElementById('designerModal').classList.add('open');
@@ -1304,7 +1423,28 @@
       renderCalcCards();
     });
     document.getElementById('hideAllDesignsBtn').addEventListener('click', () => { adminStore.enabled = false; saveAdminStore(); document.getElementById('designerModal').classList.remove('open'); renderAdminDesignedTable(); });
-    document.getElementById('saveDesignBtn').addEventListener('click', () => { const dims = [...document.querySelectorAll('.adm-dim:checked')].map(cb => cb.value); const saved = { id: draftDesign.id || ('d_' + Date.now()), title: document.getElementById('designTableName').value.trim() || 'Custom Designed Table', joinMode: document.getElementById('designJoinMode').value, dimensions: dims, values: cloneDesign(draftDesign.values || []), filters: cloneDesign(draftDesign.filters || []), calculated: cloneDesign(draftDesign.calculated || []) }; const idx = adminStore.designs.findIndex(d => d.id === saved.id); if (idx >= 0) adminStore.designs[idx] = saved; else adminStore.designs.push(saved); adminStore.activeId = saved.id; adminStore.enabled = true; saveAdminStore(); document.getElementById('designerModal').classList.remove('open'); renderAdminDesignedTable(); });
+    document.getElementById('saveDesignBtn').addEventListener('click', () => {
+      const dims = [...document.querySelectorAll('.adm-dim:checked')].map(cb => cb.value);
+      const existing = adminStore.designs.find(d => d.id === draftDesign.id);
+      const saved = {
+        id: draftDesign.id || ('d_' + Date.now()),
+        title: document.getElementById('designTableName').value.trim() || 'Custom Designed Table',
+        joinMode: document.getElementById('designJoinMode').value,
+        dimensions: dims,
+        values: cloneDesign(draftDesign.values || []),
+        filters: cloneDesign(draftDesign.filters || []),
+        calculated: cloneDesign(draftDesign.calculated || []),
+        columnOrder: Array.isArray(draftDesign.columnOrder) ? draftDesign.columnOrder : (existing?.columnOrder || []),
+        sort: (draftDesign.sort && typeof draftDesign.sort === 'object') ? draftDesign.sort : (existing?.sort || { key: '', dir: 'asc' })
+      };
+      const idx = adminStore.designs.findIndex(d => d.id === saved.id);
+      if (idx >= 0) adminStore.designs[idx] = saved; else adminStore.designs.push(saved);
+      adminStore.activeId = saved.id;
+      adminStore.enabled = true;
+      saveAdminStore();
+      document.getElementById('designerModal').classList.remove('open');
+      renderAdminDesignedTable();
+    });
 
     setInterval(() => { if (document.getElementById('autoSync').checked) loadData().catch(() => {}); }, 120000);
     const hadCache = hydrateFromCache();
