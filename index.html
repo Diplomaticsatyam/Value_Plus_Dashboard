@@ -89,7 +89,7 @@
 
     .ms { position: relative; min-width: 0; }
     .ms.open { z-index: 999; }
-    .ms-btn { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--text); font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; min-width: 0; }
+    .ms-btn { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--text); font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; min-width: 0; touch-action: manipulation; }
     .ms-btn:hover, .ms.open .ms-btn { border-color: var(--primary); background: #f8fbff; }
     .ms-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
     .ms-caret { color: var(--brand-blue); font-size: 11px; flex-shrink: 0; }
@@ -116,7 +116,7 @@
     .filter-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
     .meta-line { font-size: 12px; color: var(--muted); }
 
-    button { height: 38px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: 0.15s ease; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; max-width: 100%; }
+    button { height: 38px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: background-color 0.08s ease, border-color 0.08s ease; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; max-width: 100%; touch-action: manipulation; }
     .btn-primary { background: linear-gradient(135deg, var(--brand-blue-dark), var(--brand-blue)); color: #fff; box-shadow: 0 4px 12px rgba(45, 88, 167, 0.25); }
     .btn-secondary { background: #fff; color: var(--text); border-color: var(--border); }
     .btn-soft { background: #f1f9eb; color: #3d6f18; border-color: #bfe3a3; }
@@ -158,10 +158,11 @@
     .design-tab { height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: #f8fafc; color: var(--text); cursor: pointer; }
     .design-tab.active { background: var(--brand-blue); color: #fff; border-color: var(--brand-blue); }
 
-    .table-wrap { overflow: auto; max-height: min(68vh, 640px); border: 1px solid var(--border-soft); border-radius: 12px; -webkit-overflow-scrolling: touch; }
+    .table-wrap { overflow: auto; max-height: min(68vh, 640px); border: 1px solid var(--border-soft); border-radius: 12px; -webkit-overflow-scrolling: touch; contain: layout style; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     thead th { position: sticky; top: 0; z-index: 2; background: linear-gradient(180deg, #edf3fc 0%, #dce7f8 100%); color: var(--brand-blue-dark); font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 10px 12px; border-bottom: 2px solid var(--brand-green); text-align: left; white-space: nowrap; cursor: pointer; }
     thead th.num, tbody td.num { text-align: right; }
+    tbody tr { content-visibility: auto; contain-intrinsic-size: auto 38px; }
     tbody td { padding: 9px 12px; border-bottom: 1px solid #f1f5f9; white-space: nowrap; color: #1e293b; }
     tbody tr:nth-child(even) { background: #f9fbfe; }
     tbody tr:hover { background: #edf3fc; }
@@ -177,7 +178,7 @@
       .ms-menu { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: 100%; max-width: 100%; border-radius: 16px 16px 0 0; max-height: 70vh; }
       .table-tools { justify-content: stretch; }
       .search-input { max-width: none; flex: 1 1 100%; }
-      .table-tools button { flex: 1 1 calc(50% - 4px); }
+      .table-tools button { flex: 1 1 calc(33.33% - 6px); min-width: 96px; }
     }
 
     .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.56); z-index: 10000; align-items: center; justify-content: center; padding: 12px; }
@@ -302,7 +303,9 @@
           <h3 id="adminTableTitle">Custom Designed Table</h3>
         </div>
         <div class="table-tools">
-          <button id="exportAdminCsvBtn" class="btn-soft">Export Designed CSV</button>
+          <button id="exportAdminCsvBtn" class="btn-soft">Export CSV</button>
+          <button id="exportAdminPdfBtn" class="btn-secondary">Export PDF</button>
+          <button id="exportAdminImgBtn" class="btn-secondary">Export Image</button>
         </div>
       </div>
       <div id="designTabs" class="design-tabs"></div>
@@ -324,6 +327,8 @@
           <input type="text" id="searchBox" class="search-input" placeholder="Search item, customer, invoice, store, zone..." />
           <button id="toggleColsBtn" class="btn-secondary">Show all cols</button>
           <button id="exportCsvBtn" class="btn-soft">Export CSV</button>
+          <button id="exportPdfBtn" class="btn-secondary">Export PDF</button>
+          <button id="exportImgBtn" class="btn-secondary">Export Image</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -483,7 +488,7 @@
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     let allRows = [], franchiseMap = new Map(), extraRows = [], extraHeaders = [], extraMap = new Map(), extraDateRange = { min: '', max: '', label: '' };
-    let currentFiltered = [], showAllCols = false, sortState = { key: 'InvDate', dir: 'desc' }, charts = {}, renderRaf = 0, searchTimer = 0;
+    let currentFiltered = [], showAllCols = false, sortState = { key: 'InvDate', dir: 'desc' }, charts = {}, searchTimer = 0, openMsKey = '';
     let isAdminUnlocked = false, adminStore = loadAdminStore(), draftDesign = cloneDesign(getActiveDesign());
     let editingCalcIdx = -1, draftCalcFilters = [], filterTarget = 'design', editingFilterIdx = -1, draftFilter = null;
 
@@ -499,6 +504,8 @@
       charDesc: { containerId: 'ms-charDesc', label: 'CharDesc', allText: 'All CharDesc', field: 'CharDesc', source: 'sales', selected: new Set(), selectedNorm: new Set(), options: [] },
       eol: { containerId: 'ms-eol', label: 'EOL', allText: 'All EOL', field: 'EOL', source: 'sales', selected: new Set(), selectedNorm: new Set(), options: [] }
     };
+    const multiFilterEntries = Object.entries(multiFilters);
+    const multiFilterValues = Object.values(multiFilters);
 
     const fmtNum = n => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(Math.round(n || 0));
     const fmtINR = n => '₹' + fmtNum(n);
@@ -558,7 +565,7 @@
     function updateHeaderDateRange(rows) {
       const el = document.getElementById('headerDateRange'), fromInput = document.getElementById('fromDate').value, toInput = document.getElementById('toDate').value;
       let minD = '', maxD = '';
-      rows.forEach(r => { const d = r.InvDate; if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return; if (!minD || d < minD) minD = d; if (!maxD || d > maxD) maxD = d; });
+      for (let i = 0; i < rows.length; i++) { const d = rows[i].InvDate; if (d.length === 10 && d.charCodeAt(4) === 45) { if (!minD || d < minD) minD = d; if (!maxD || d > maxD) maxD = d; } }
       const fText = formatDisplayDate(fromInput || minD), tText = formatDisplayDate(toInput || maxD);
       const salesPart = (fText && tText) ? (fText === tText ? `Date: ${fText}` : `From ${fText} to ${tText}`) : (fText || tText || 'All Dates');
       el.textContent = extraDateRange.label ? `${salesPart} • EW & CEHA: ${extraDateRange.label}` : salesPart;
@@ -616,33 +623,56 @@
         r._rel = linked; r._ew = ewRow;
         r._zone = linked ? cleanOpt(linked.Zone) : ''; r._retailMgr = linked ? cleanOpt(linked.RetailManager) : ''; r._storeMgr = linked ? cleanOpt(linked.StoreManager) : '';
         r._searchFull = linked ? (r._search + ' ' + r._zone + ' ' + r._retailMgr + ' ' + r._storeMgr).toLowerCase() : r._search;
-        r._norm = { BranchName: normKey(r.BranchName), Zone: normKey(r._zone), RetailManager: normKey(r._retailMgr), StoreManager: normKey(r._storeMgr), 'Sales Employee Name': normKey(r['Sales Employee Name']), Brand: normKey(r.Brand), Item_Group: normKey(r.Item_Group), ProdDesc: normKey(r.ProdDesc), CharDesc: normKey(r.CharDesc), EOL: normKey(r.EOL) };
+        r._norm = { BranchName: r._branchNorm, Zone: normKey(r._zone), RetailManager: normKey(r._retailMgr), StoreManager: normKey(r._storeMgr), 'Sales Employee Name': normKey(r['Sales Employee Name']), Brand: normKey(r.Brand), Item_Group: normKey(r.Item_Group), ProdDesc: normKey(r.ProdDesc), CharDesc: normKey(r.CharDesc), EOL: normKey(r.EOL) };
       });
     }
     function getFilterNormValue(row, cfg) { return row._norm?.[cfg.field] ?? normKey(cfg.source === 'relation' ? row._rel?.[cfg.field] : row[cfg.field]); }
     function getFilterDisplayValue(row, cfg) { return cfg.field === 'Zone' ? (row._zone || '') : cfg.field === 'RetailManager' ? (row._retailMgr || '') : cfg.field === 'StoreManager' ? (row._storeMgr || '') : (row[cfg.field] || ''); }
-    function scheduleUpdate(rebuildOptions = true) { if (renderRaf) cancelAnimationFrame(renderRaf); renderRaf = requestAnimationFrame(() => { if (rebuildOptions) syncCascadingFilters(); render(); }); }
+
+    function runFilterUpdate(rebuildOptions = true) {
+      if (rebuildOptions) syncCascadingFilters();
+      render();
+    }
     function positionMenu(msEl) { const menu = msEl.querySelector('.ms-menu'); if (!menu) return; menu.classList.remove('align-right'); if (window.innerWidth > 680 && msEl.getBoundingClientRect().left + 320 > window.innerWidth - 12) menu.classList.add('align-right'); }
 
     function initMultiSelects() {
-      Object.entries(multiFilters).forEach(([key, cfg]) => {
+      multiFilterEntries.forEach(([key, cfg]) => {
         const host = document.getElementById(cfg.containerId);
         host.innerHTML = `<label>${esc(cfg.label)}</label><div class="ms" data-ms="${key}"><button type="button" class="ms-btn"><span class="ms-label">${esc(cfg.allText)}</span><span class="ms-badge" style="display:none">0</span><span class="ms-caret">▾</span></button><div class="ms-menu"><input type="text" class="ms-search" placeholder="Search..." /><div class="ms-actions"><button type="button" class="btn-secondary ms-all">Select all</button><button type="button" class="btn-secondary ms-clear">Clear</button></div><div class="ms-list"></div></div></div>`;
         const msEl = host.querySelector('.ms'), btn = host.querySelector('.ms-btn'), search = host.querySelector('.ms-search'), list = host.querySelector('.ms-list');
-        btn.addEventListener('click', e => { e.stopPropagation(); document.querySelectorAll('.ms.open').forEach(el => { if (el !== msEl) el.classList.remove('open'); }); msEl.classList.toggle('open'); if (msEl.classList.contains('open')) { positionMenu(msEl); search.value = ''; renderMultiOptions(key); search.focus(); } });
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const wasOpen = msEl.classList.contains('open');
+          document.querySelectorAll('.ms.open').forEach(el => el.classList.remove('open'));
+          openMsKey = '';
+          if (!wasOpen) {
+            msEl.classList.add('open');
+            openMsKey = key;
+            positionMenu(msEl);
+            search.value = '';
+            renderMultiOptions(key);
+            search.focus();
+          }
+        });
         search.addEventListener('input', () => renderMultiOptions(key));
-        host.querySelector('.ms-all').addEventListener('click', () => { const q = search.value.trim().toLowerCase(), next = new Set(cfg.selected); cfg.options.filter(v => v.toLowerCase().includes(q)).forEach(v => next.add(v)); setSelected(cfg, next); scheduleUpdate(true); });
-        host.querySelector('.ms-clear').addEventListener('click', () => { cfg.selected.clear(); cfg.selectedNorm.clear(); scheduleUpdate(true); });
-        list.addEventListener('change', e => { const cb = e.target.closest('input[type="checkbox"]'); if (!cb) return; const nk = normKey(cb.dataset.val); if (cb.checked) { cfg.selected.add(cb.dataset.val); cfg.selectedNorm.add(nk); } else { cfg.selected.delete(cb.dataset.val); cfg.selectedNorm.delete(nk); } scheduleUpdate(true); });
+        host.querySelector('.ms-all').addEventListener('click', () => { const q = search.value.trim().toLowerCase(), next = new Set(cfg.selected); cfg.options.forEach(v => { if (v.toLowerCase().includes(q)) next.add(v); }); setSelected(cfg, next); runFilterUpdate(true); });
+        host.querySelector('.ms-clear').addEventListener('click', () => { cfg.selected.clear(); cfg.selectedNorm.clear(); runFilterUpdate(true); });
+        list.addEventListener('change', e => { const cb = e.target.closest('input[type="checkbox"]'); if (!cb) return; const nk = normKey(cb.dataset.val); if (cb.checked) { cfg.selected.add(cb.dataset.val); cfg.selectedNorm.add(nk); } else { cfg.selected.delete(cb.dataset.val); cfg.selectedNorm.delete(nk); } runFilterUpdate(true); });
       });
-      document.addEventListener('click', e => { if (!e.target.closest('.ms')) document.querySelectorAll('.ms.open').forEach(el => el.classList.remove('open')); });
+      document.addEventListener('click', e => { if (!e.target.closest('.ms')) { document.querySelectorAll('.ms.open').forEach(el => el.classList.remove('open')); openMsKey = ''; } });
     }
     function renderMultiOptions(key) {
       const cfg = multiFilters[key], host = document.getElementById(cfg.containerId), q = host.querySelector('.ms-search').value.trim().toLowerCase();
-      const filtered = (cfg.options || []).filter(v => v && v.toLowerCase().includes(q)), listEl = host.querySelector('.ms-list');
+      const filtered = (cfg.options || []).filter(v => v && (!q || v.toLowerCase().includes(q))), listEl = host.querySelector('.ms-list');
       if (!filtered.length) { listEl.innerHTML = `<div class="meta-line" style="padding:8px">No matches</div>`; return; }
       const frag = document.createDocumentFragment();
-      filtered.forEach(v => { const checked = cfg.selectedNorm.has(normKey(v)), lbl = document.createElement('label'); lbl.className = 'ms-item' + (checked ? ' is-checked' : ''); const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.val = v; cb.checked = checked; const span = document.createElement('span'); span.className = 'ms-opt-text'; span.textContent = v; lbl.append(cb, span); frag.appendChild(lbl); });
+      for (let i = 0; i < filtered.length; i++) {
+        const v = filtered[i], checked = cfg.selectedNorm.has(normKey(v));
+        const lbl = document.createElement('label'); lbl.className = 'ms-item' + (checked ? ' is-checked' : '');
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.val = v; cb.checked = checked;
+        const span = document.createElement('span'); span.className = 'ms-opt-text'; span.textContent = v;
+        lbl.append(cb, span); frag.appendChild(lbl);
+      }
       listEl.replaceChildren(frag);
     }
     function updateMultiButton(key) {
@@ -651,29 +681,65 @@
     }
     function syncCascadingFilters() {
       const from = document.getElementById('fromDate').value, to = document.getElementById('toDate').value, q = document.getElementById('searchBox').value.trim().toLowerCase();
-      const baseRows = allRows.filter(r => (!from || r.InvDate >= from) && (!to || r.InvDate <= to) && (!q || (r._searchFull || r._search).includes(q)));
-      const activeEntries = Object.entries(multiFilters).filter(([, c]) => c.selectedNorm.size > 0);
-      Object.entries(multiFilters).forEach(([key, cfg]) => {
-        const otherActive = activeEntries.filter(([k]) => k !== key), seen = new Map();
-        baseRows.forEach(r => { if (otherActive.some(([, c]) => !c.selectedNorm.has(getFilterNormValue(r, c)))) return; const nk = getFilterNormValue(r, cfg); if (nk && !seen.has(nk)) seen.set(nk, getFilterDisplayValue(r, cfg)); });
+      const hasDate = Boolean(from || to), hasQ = Boolean(q);
+      const activeEntries = multiFilterEntries.filter(([, c]) => c.selectedNorm.size > 0);
+      const maps = multiFilterEntries.map(() => new Map());
+
+      for (let i = 0; i < allRows.length; i++) {
+        const r = allRows[i];
+        if (hasDate && ((from && r.InvDate < from) || (to && r.InvDate > to))) continue;
+        if (hasQ && !(r._searchFull || r._search).includes(q)) continue;
+        const norms = r._norm;
+
+        for (let fIdx = 0; fIdx < multiFilterEntries.length; fIdx++) {
+          const [key, cfg] = multiFilterEntries[fIdx];
+          let blocked = false;
+          for (let aIdx = 0; aIdx < activeEntries.length; aIdx++) {
+            const [aKey, aCfg] = activeEntries[aIdx];
+            if (aKey === key) continue;
+            const valNorm = norms ? norms[aCfg.field] : getFilterNormValue(r, aCfg);
+            if (!aCfg.selectedNorm.has(valNorm)) { blocked = true; break; }
+          }
+          if (blocked) continue;
+          const nk = norms ? norms[cfg.field] : getFilterNormValue(r, cfg);
+          if (nk && !maps[fIdx].has(nk)) maps[fIdx].set(nk, getFilterDisplayValue(r, cfg));
+        }
+      }
+
+      for (let fIdx = 0; fIdx < multiFilterEntries.length; fIdx++) {
+        const [key, cfg] = multiFilterEntries[fIdx], seen = maps[fIdx];
         cfg.options = [...seen.values()].sort((a, b) => a.localeCompare(b));
         setSelected(cfg, [...cfg.selected].filter(v => seen.has(normKey(v))));
         updateMultiButton(key);
-        if (document.querySelector(`.ms[data-ms="${key}"].open`)) renderMultiOptions(key);
-      });
+        if (openMsKey === key) renderMultiOptions(key);
+      }
     }
     function renderChips() {
       const chips = [];
-      Object.entries(multiFilters).forEach(([key, cfg]) => cfg.selected.forEach(val => chips.push(`<span class="chip">${esc(cfg.label)}: ${esc(val)} <button type="button" data-key="${key}" data-val="${esc(val)}">×</button></span>`)));
+      multiFilterEntries.forEach(([key, cfg]) => cfg.selected.forEach(val => chips.push(`<span class="chip">${esc(cfg.label)}: ${esc(val)} <button type="button" data-key="${key}" data-val="${esc(val)}">×</button></span>`)));
       const c = document.getElementById('activeChips'); c.innerHTML = chips.join('');
-      c.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => { const cfg = multiFilters[btn.dataset.key]; cfg.selected.delete(btn.dataset.val); cfg.selectedNorm.delete(normKey(btn.dataset.val)); scheduleUpdate(true); }));
+      c.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => { const cfg = multiFilters[btn.dataset.key]; cfg.selected.delete(btn.dataset.val); cfg.selectedNorm.delete(normKey(btn.dataset.val)); runFilterUpdate(true); }));
     }
     function getFilteredRows() {
       const from = document.getElementById('fromDate').value, to = document.getElementById('toDate').value, q = document.getElementById('searchBox').value.trim().toLowerCase();
-      const active = Object.values(multiFilters).filter(c => c.selectedNorm.size > 0);
-      return allRows.filter(r => (!from || r.InvDate >= from) && (!to || r.InvDate <= to) && (!q || (r._searchFull || r._search).includes(q)) && active.every(c => c.selectedNorm.has(getFilterNormValue(r, c))));
+      const hasDate = Boolean(from || to), hasQ = Boolean(q);
+      const active = multiFilterValues.filter(c => c.selectedNorm.size > 0);
+      if (!hasDate && !hasQ && !active.length) return allRows;
+      const out = [];
+      for (let i = 0; i < allRows.length; i++) {
+        const r = allRows[i];
+        if (hasDate && ((from && r.InvDate < from) || (to && r.InvDate > to))) continue;
+        if (hasQ && !(r._searchFull || r._search).includes(q)) continue;
+        let ok = true;
+        for (let a = 0; a < active.length; a++) {
+          const cfg = active[a], nk = r._norm ? r._norm[cfg.field] : getFilterNormValue(r, cfg);
+          if (!cfg.selectedNorm.has(nk)) { ok = false; break; }
+        }
+        if (ok) out.push(r);
+      }
+      return out;
     }
-    function sumBy(rows, key) { const map = new Map(); rows.forEach(r => { const k = String(r[key] || 'Unknown').trim(); map.set(k, (map.get(k) || 0) + (r['Total Value'] || 0)); }); return [...map.entries()].sort((a, b) => b[1] - a[1]); }
+    function sumBy(rows, key) { const map = new Map(); for (let i = 0; i < rows.length; i++) { const k = String(rows[i][key] || 'Unknown').trim(); map.set(k, (map.get(k) || 0) + (rows[i]['Total Value'] || 0)); } return [...map.entries()].sort((a, b) => b[1] - a[1]); }
     function upsertTrendChart(labels, data) {
       if (!charts.trend) { const ctx = document.getElementById('trendChart').getContext('2d'), grad = ctx.createLinearGradient(0, 0, 0, 240); grad.addColorStop(0, 'rgba(45,88,167,0.28)'); grad.addColorStop(1, 'rgba(122,193,67,0.03)'); charts.trend = new Chart(ctx, { type: 'line', data: { labels, datasets: [{ data, borderColor: '#2d58a7', backgroundColor: grad, fill: true, tension: 0.3, borderWidth: 2.5, pointRadius: 2, pointBackgroundColor: '#7ac143' }] }, options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false }, ticks: { maxRotation: 45, minRotation: 45, font: { size: 10 } } }, y: { grid: { color: '#edf3fc' }, ticks: { callback: v => fmtNum(v), font: { size: 11 } } } } } }); return; }
       charts.trend.data.labels = labels; charts.trend.data.datasets[0].data = data; charts.trend.update('none');
@@ -697,7 +763,17 @@
       document.getElementById('thead').innerHTML = `<tr>${cols.map(c => `<th class="${c.align === 'right' ? 'num' : ''}" data-key="${esc(c.key)}">${esc(c.label)}<span class="sort-ind">${sortState.key === c.key ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr>`;
       document.querySelectorAll('#thead th').forEach(th => th.addEventListener('click', () => { const key = th.dataset.key; sortState = sortState.key === key ? { key, dir: sortState.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: NUMERIC_KEYS.has(key) ? 'desc' : 'asc' }; renderTable(currentFiltered); }));
       const sorted = getSortedRows(rows), frag = document.createDocumentFragment();
-      sorted.forEach(r => { const tr = document.createElement('tr'); tr.innerHTML = cols.map(c => { const raw = getRowColValue(r, c.key), text = c.currency ? fmtINR(raw) : (NUMERIC_KEYS.has(c.key) ? fmtNum(raw) : raw); return `<td class="${c.align === 'right' ? 'num' : ''}">${esc(text)}</td>`; }).join(''); frag.appendChild(tr); });
+      for (let i = 0; i < sorted.length; i++) {
+        const r = sorted[i], tr = document.createElement('tr');
+        for (let cIdx = 0; cIdx < cols.length; cIdx++) {
+          const c = cols[cIdx], raw = getRowColValue(r, c.key);
+          const td = document.createElement('td');
+          if (c.align === 'right') td.className = 'num';
+          td.textContent = c.currency ? fmtINR(raw) : (NUMERIC_KEYS.has(c.key) ? fmtNum(raw) : raw);
+          tr.appendChild(td);
+        }
+        frag.appendChild(tr);
+      }
       document.getElementById('tbody').replaceChildren(frag);
       document.getElementById('tableSub').textContent = `Showing all ${fmtNum(rows.length)} matching rows`;
       document.getElementById('toggleColsBtn').textContent = showAllCols ? `Compact view (${BASE_COMPACT_COLS.length} cols)` : `Show all ${getAllCols().length} cols`;
@@ -1018,7 +1094,7 @@
     function render() {
       renderChips(); currentFiltered = getFilteredRows(); updateHeaderDateRange(currentFiltered.length ? currentFiltered : allRows);
       let total = 0, taxable = 0, qty = 0; const invSet = new Set();
-      currentFiltered.forEach(r => { total += r['Total Value']; taxable += r['Taxable Value']; qty += r.Quantity; if (r.InvNo) invSet.add(r.InvNo); });
+      for (let i = 0; i < currentFiltered.length; i++) { const r = currentFiltered[i]; total += r['Total Value']; taxable += r['Taxable Value']; qty += r.Quantity; if (r.InvNo) invSet.add(r.InvNo); }
       document.getElementById('kpiTotal').textContent = fmtINR(total); document.getElementById('kpiTaxable').textContent = fmtINR(taxable); document.getElementById('kpiQty').textContent = fmtNum(qty); document.getElementById('kpiInv').textContent = fmtNum(invSet.size);
       const trend = [...sumBy(currentFiltered, 'InvDate')].sort((a, b) => a[0].localeCompare(b[0])); upsertTrendChart(trend.map(x => x[0]), trend.map(x => x[1]));
       const byStore = sumBy(currentFiltered, 'BranchName').slice(0, 10); upsertBarChart('branchChart', byStore.map(x => x[0]), byStore.map(x => x[1]), ['#2d58a7', '#3b6ec9', '#7ac143', '#5fa82e', '#1e3f7d', '#0284c7']);
@@ -1026,8 +1102,135 @@
       renderTable(currentFiltered); renderAdminDesignedTable();
     }
 
-    function exportCsv() { const rows = getSortedRows(currentFiltered).map(r => ({ ...r, 'ZONE': r._zone || '', 'RETAIL MANAGER': r._retailMgr || '', 'STORE MANAGER': r._storeMgr || '' })); const headers = [...ALL_HEADERS, 'ZONE', 'RETAIL MANAGER', 'STORE MANAGER']; const lines = [headers.map(h => `"${String(h).replace(/"/g, '""')}"`).join(','), ...rows.map(r => headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','))]; const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `sales-left-join-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url); }
-    function exportAdminCsv() { const thead = [...document.querySelectorAll('#adminThead th')].map(th => `"${th.textContent.replace(/"/g, '""')}"`).join(','); const rows = [...document.querySelectorAll('#adminTbody tr')].map(tr => [...tr.children].map(td => `"${td.textContent.replace(/"/g, '""')}"`).join(',')); const blob = new Blob([[thead, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `admin-designed-table-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); URL.revokeObjectURL(url); }
+    function getTableDomData(theadId, tbodyId) {
+      const headers = [...document.querySelectorAll(`#${theadId} th`)].map(th => ({ text: th.textContent.replace(/[▲▼⇅]/g, '').trim(), isNum: th.classList.contains('num') }));
+      const rows = [...document.querySelectorAll(`#${tbodyId} tr`)].map(tr => [...tr.children].map(td => td.textContent));
+      return { headers, rows };
+    }
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    function exportDomTableCsv(theadId, tbodyId, baseName) {
+      const { headers, rows } = getTableDomData(theadId, tbodyId);
+      const lines = [headers.map(h => `"${h.text.replace(/"/g, '""')}"`).join(','), ...rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))];
+      downloadBlob(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `${baseName}-${new Date().toISOString().slice(0, 10)}.csv`);
+    }
+    function exportTablePdf(title, theadId, tbodyId) {
+      const { headers, rows } = getTableDomData(theadId, tbodyId);
+      const rangeText = document.getElementById('headerDateRange').textContent || '';
+      const win = window.open('', '_blank');
+      if (!win) return alert('Please allow pop-ups to export PDF.');
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+        body{font-family:Inter,system-ui,sans-serif;margin:18px;color:#0f172a}
+        h2{margin:0 0 4px;color:#1e3f7d;font-size:18px}
+        .sub{font-size:12px;color:#64748b;margin-bottom:12px}
+        table{width:100%;border-collapse:collapse;font-size:11px}
+        th{background:#dce7f8;color:#1e3f7d;text-align:left;padding:6px 8px;border:1px solid #cbd5e1;white-space:nowrap}
+        td{padding:5px 8px;border:1px solid #e2e8f0;white-space:nowrap}
+        .num{text-align:right}
+        tr:nth-child(even){background:#f8fafc}
+        @media print{@page{size:landscape;margin:10mm}}
+      </style></head><body><h2>${esc(title)}</h2><div class="sub">${esc(rangeText)} • Rows: ${rows.length}</div><table><thead><tr>${headers.map(h => `<th class="${h.isNum ? 'num' : ''}">${esc(h.text)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td class="${headers[i]?.isNum ? 'num' : ''}">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table><script>window.onload=()=>setTimeout(()=>{window.print();},150);<\/script></body></html>`;
+      win.document.write(html);
+      win.document.close();
+    }
+    function exportTableImage(title, theadId, tbodyId, baseName) {
+      const { headers, rows } = getTableDomData(theadId, tbodyId);
+      if (!headers.length) return alert('No table data to export.');
+      const maxRows = 600;
+      const drawRows = rows.slice(0, maxRows);
+      const padX = 12, rowH = 30, headH = 38, bannerH = 68, scale = 1.5;
+
+      const measureCanvas = document.createElement('canvas');
+      const mCtx = measureCanvas.getContext('2d');
+      mCtx.font = '700 12px Inter, system-ui, sans-serif';
+      const colWidths = headers.map((h, idx) => {
+        let w = mCtx.measureText(h.text).width + padX * 2;
+        mCtx.font = '400 12px Inter, system-ui, sans-serif';
+        for (let r = 0; r < Math.min(drawRows.length, 200); r++) {
+          const cw = mCtx.measureText(String(drawRows[r][idx] ?? '')).width + padX * 2;
+          if (cw > w) w = cw;
+        }
+        mCtx.font = '700 12px Inter, system-ui, sans-serif';
+        return Math.min(340, Math.max(96, Math.ceil(w)));
+      });
+
+      const totalW = colWidths.reduce((a, b) => a + b, 0) + 32;
+      const totalH = bannerH + headH + drawRows.length * rowH + 36;
+      if (totalW * totalH * scale * scale > 45000000) return alert('Table too large for single image. Use CSV or PDF export.');
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(totalW * scale);
+      canvas.height = Math.ceil(totalH * scale);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, totalW, totalH);
+
+      ctx.fillStyle = '#1e3f7d';
+      ctx.fillRect(16, 14, totalW - 32, bannerH - 14);
+      ctx.fillStyle = '#7ac143';
+      ctx.fillRect(16, bannerH - 4, totalW - 32, 4);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 17px Inter, system-ui, sans-serif';
+      ctx.fillText(title, 30, 39);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '500 12px Inter, system-ui, sans-serif';
+      const note = `${document.getElementById('headerDateRange').textContent || ''} • Rows: ${rows.length}${rows.length > maxRows ? ` (first ${maxRows})` : ''}`;
+      ctx.fillText(note, 30, 58);
+
+      const tableTop = bannerH + 8;
+      let x = 16;
+      ctx.fillStyle = '#dce7f8';
+      ctx.fillRect(16, tableTop, totalW - 32, headH);
+      ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#1e3f7d';
+      headers.forEach((h, i) => {
+        const w = colWidths[i];
+        ctx.textAlign = h.isNum ? 'right' : 'left';
+        ctx.fillText(h.text, h.isNum ? x + w - padX : x + padX, tableTop + 23);
+        x += w;
+      });
+
+      ctx.font = '400 12px Inter, system-ui, sans-serif';
+      drawRows.forEach((r, rIdx) => {
+        const y = tableTop + headH + rIdx * rowH;
+        ctx.fillStyle = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
+        ctx.fillRect(16, y, totalW - 32, rowH);
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.moveTo(16, y + rowH);
+        ctx.lineTo(totalW - 16, y + rowH);
+        ctx.stroke();
+
+        let cx = 16;
+        ctx.fillStyle = '#0f172a';
+        headers.forEach((h, i) => {
+          const w = colWidths[i];
+          ctx.textAlign = h.isNum ? 'right' : 'left';
+          let txt = String(r[i] ?? '');
+          if (ctx.measureText(txt).width > w - padX * 2) {
+            while (txt.length > 1 && ctx.measureText(txt + '…').width > w - padX * 2) txt = txt.slice(0, -1);
+            txt += '…';
+          }
+          ctx.fillText(txt, h.isNum ? cx + w - padX : cx + padX, y + 19);
+          cx += w;
+        });
+      });
+
+      canvas.toBlob(blob => {
+        if (!blob) return alert('Could not generate image.');
+        downloadBlob(blob, `${baseName}-${new Date().toISOString().slice(0, 10)}.png`);
+      }, 'image/png');
+    }
+
+    function exportCsv() { const rows = getSortedRows(currentFiltered).map(r => ({ ...r, 'ZONE': r._zone || '', 'RETAIL MANAGER': r._retailMgr || '', 'STORE MANAGER': r._storeMgr || '' })); const headers = [...ALL_HEADERS, 'ZONE', 'RETAIL MANAGER', 'STORE MANAGER']; const lines = [headers.map(h => `"${String(h).replace(/"/g, '""')}"`).join(','), ...rows.map(r => headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','))]; downloadBlob(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `sales-left-join-${new Date().toISOString().slice(0, 10)}.csv`); }
+    function exportAdminCsv() { exportDomTableCsv('adminThead', 'adminTbody', 'designed-table'); }
     function hydrateFromCache() { try { const raw = localStorage.getItem(CACHE_KEY); if (!raw) return false; const c = JSON.parse(raw); if (!Array.isArray(c.rows) || !c.rows.length) return false; allRows = c.rows.map(normalizeRow); franchiseMap = new Map(Object.entries(c.franchises || {})); if (Array.isArray(c.extraRows)) setExtraData({ headers: c.extraHeaders || [], rows: c.extraRows }); attachRelationsToRows(); syncCascadingFilters(); render(); document.getElementById('status').textContent = `Cached (${allRows.length} rows) • Syncing live...`; return true; } catch { return false; } }
     function saveCache(salesRows) { try { const slim = salesRows.map(r => { const copy = { ...r }; delete copy._branchNorm; delete copy._search; delete copy._searchFull; delete copy._rel; delete copy._ew; delete copy._zone; delete copy._retailMgr; delete copy._storeMgr; delete copy._norm; return copy; }); localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), rows: slim, franchises: Object.fromEntries(franchiseMap), extraHeaders, extraRows: extraRows.slice(0, 2000) })); } catch {} }
     async function loadData() {
@@ -1044,13 +1247,17 @@
     }
 
     initMultiSelects();
-    ['fromDate', 'toDate'].forEach(id => document.getElementById(id).addEventListener('change', () => scheduleUpdate(true)));
-    document.getElementById('applyBtn').addEventListener('click', () => scheduleUpdate(true));
-    document.getElementById('resetBtn').addEventListener('click', () => { ['fromDate', 'toDate', 'searchBox'].forEach(id => { document.getElementById(id).value = ''; }); Object.keys(multiFilters).forEach(k => { multiFilters[k].selected.clear(); multiFilters[k].selectedNorm.clear(); updateMultiButton(k); }); scheduleUpdate(true); });
-    document.getElementById('searchBox').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => scheduleUpdate(true), 150); });
+    ['fromDate', 'toDate'].forEach(id => document.getElementById(id).addEventListener('change', () => runFilterUpdate(true)));
+    document.getElementById('applyBtn').addEventListener('click', () => runFilterUpdate(true));
+    document.getElementById('resetBtn').addEventListener('click', () => { ['fromDate', 'toDate', 'searchBox'].forEach(id => { document.getElementById(id).value = ''; }); multiFilterEntries.forEach(([k, cfg]) => { cfg.selected.clear(); cfg.selectedNorm.clear(); updateMultiButton(k); }); runFilterUpdate(true); });
+    document.getElementById('searchBox').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runFilterUpdate(true), 40); });
     document.getElementById('toggleColsBtn').addEventListener('click', () => { showAllCols = !showAllCols; renderTable(currentFiltered); });
     document.getElementById('exportCsvBtn').addEventListener('click', exportCsv);
+    document.getElementById('exportPdfBtn').addEventListener('click', () => exportTablePdf('Sales Transactions', 'thead', 'tbody'));
+    document.getElementById('exportImgBtn').addEventListener('click', () => exportTableImage('Sales Transactions', 'thead', 'tbody', 'sales-transactions'));
     document.getElementById('exportAdminCsvBtn').addEventListener('click', exportAdminCsv);
+    document.getElementById('exportAdminPdfBtn').addEventListener('click', () => exportTablePdf(document.getElementById('adminTableTitle').textContent || 'Custom Designed Table', 'adminThead', 'adminTbody'));
+    document.getElementById('exportAdminImgBtn').addEventListener('click', () => exportTableImage(document.getElementById('adminTableTitle').textContent || 'Custom Designed Table', 'adminThead', 'adminTbody', 'designed-table'));
     document.getElementById('refreshBtn').addEventListener('click', () => loadData().catch(err => alert(err.message)));
 
     const openAdminFlow = () => { if (isAdminUnlocked) { openDesignerModal(); return; } document.getElementById('adminPassInput').value = ''; document.getElementById('authError').textContent = ''; document.getElementById('authModal').classList.add('open'); document.getElementById('adminPassInput').focus(); };
