@@ -481,7 +481,7 @@
     const EXTRA_API_URL = 'https://script.google.com/macros/s/AKfycbwlnu4W0EJf6A8MYF-G5FGxHABXAZidxayoYNMbgVhd7pb30s_qDqALK8E61gwCnsB6/exec';
     const CACHE_KEY = 'sales_live_dashboard_cache_v9';
     const ADMIN_DESIGNS_KEY = 'sales_live_admin_designs_v6';
-    const ADMIN_PASS = '10021998';
+    // Admin authentication is verified by the backend; never store a password in browser code.
 
     const ALL_HEADERS = ['#', 'InvNo', 'InvDate', 'Branch', 'BranchName', 'Customer Group', 'Cus_Code', 'Cus_Name', 'Brand', 'Item_Group', 'Item No.', 'Item/Service Description', 'ProdDesc', 'CharDesc', 'Capacity', 'Specification', 'EOL', 'Quantity', 'Taxable Value', 'Total Value', 'Type', 'Sales Employee Name'];
     const BASE_COMPACT_COLS = [
@@ -497,7 +497,8 @@
 
     let allRows = [], franchiseMap = new Map(), extraRows = [], extraHeaders = [], extraMap = new Map(), extraDateRange = { min: '', max: '', label: '' };
     let currentFiltered = [], showAllCols = false, sortState = { key: 'InvDate', dir: 'desc' }, charts = {}, searchTimer = 0, openMsKey = '';
-    let isAdminUnlocked = false, adminStore = loadAdminStore(), draftDesign = cloneDesign(getActiveDesign());
+    // UI state only; backend must enforce authorization on publish_designs and other admin actions.
+    let isAdminUnlocked = false, adminAuthToken = '', adminStore = loadAdminStore(), draftDesign = cloneDesign(getActiveDesign());
     let editingCalcIdx = -1, draftCalcFilters = [], filterTarget = 'design', editingFilterIdx = -1, draftFilter = null;
     let draggedAdminColKey = '';
 
@@ -580,6 +581,7 @@
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action: 'publish_designs',
+          token: adminAuthToken,
           enabled: Boolean(storeObj.enabled),
           activeId: storeObj.activeId,
           designs: storeObj.designs
@@ -885,13 +887,29 @@
     }
     function evalFormula(formula, scope) {
       if (!formula) return 0;
-      const expr = String(formula).replace(/\[([^\]]+)\]/g, (_, rawKey) => {
-        const k = rawKey.trim();
-        const val = scope[k] ?? scope[normKey(k)] ?? scope[k.replace(/^ew:/i, '')] ?? scope[normKey(k.replace(/^ew:/i, ''))] ?? 0;
-        return String(toNum(val));
-      });
-      if (!/^[0-9+\-*/().\s]+$/.test(expr)) return 0;
-      try { const res = Function(`"use strict"; return (${expr});`)(); return Number.isFinite(res) ? res : 0; } catch { return 0; }
+      try {
+        const source = String(formula).replace(/\[([^\]]+)\]/g, (_, rawKey) => {
+          const k = rawKey.trim();
+          const val = scope[k] ?? scope[normKey(k)] ?? scope[k.replace(/^ew:/i, '')] ?? scope[normKey(k.replace(/^ew:/i, ''))];
+          if (val === undefined || val === null || val === '') throw new Error(`Unknown or empty field: ${k}`);
+          return String(toNum(val));
+        });
+        if (!/^[0-9+\-*/().\s]+$/.test(source)) throw new Error('Only arithmetic operators and [Field] references are allowed.');
+        let pos = 0;
+        const skip = () => { while (/\s/.test(source[pos] || '')) pos++; };
+        function primary() {
+          skip();
+          if (source[pos] === '+' || source[pos] === '-') { const sign = source[pos++] === '-' ? -1 : 1; return sign * primary(); }
+          if (source[pos] === '(') { pos++; const v = expression(); skip(); if (source[pos++] !== ')') throw new Error('Missing closing parenthesis.'); return v; }
+          const m = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i.exec(source.slice(pos));
+          if (!m) throw new Error('Invalid formula near: ' + source.slice(pos, pos + 12));
+          pos += m[0].length; return Number(m[0]);
+        }
+        function term() { let v = primary(); while (true) { skip(); const op = source[pos]; if (op !== '*' && op !== '/') break; pos++; const rhs = primary(); if (op === '/' && rhs === 0) throw new Error('Division by zero.'); v = op === '*' ? v * rhs : v / rhs; } return v; }
+        function expression() { let v = term(); while (true) { skip(); const op = source[pos]; if (op !== '+' && op !== '-') break; pos++; const rhs = term(); v = op === '+' ? v + rhs : v - rhs; } return v; }
+        const result = expression(); skip(); if (pos !== source.length || !Number.isFinite(result)) throw new Error('Invalid formula result.');
+        return result;
+      } catch (err) { console.warn('Calculated field formula:', err.message); return 0; }
     }
     function formatCalcVal(val, calc) {
       if (calc.displayFormat === 'inr' || calc.dataType === 'currency') return fmtINR(val);
@@ -1286,9 +1304,15 @@
       a.href = url; a.download = filename; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
+    function csvSafeCell(value) {
+      let text = String(value ?? '');
+      // Prevent spreadsheet formula execution from untrusted API text values.
+      if (/^[\s\u0000-\u001f]*[=+@-]/.test(text)) text = "'" + text;
+      return `"${text.replace(/"/g, '""')}"`;
+    }
     function exportDomTableCsv(theadId, tbodyId, baseName) {
       const { headers, rows } = getTableDomData(theadId, tbodyId);
-      const lines = [headers.map(h => `"${h.text.replace(/"/g, '""')}"`).join(','), ...rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))];
+      const lines = [headers.map(h => csvSafeCell(h.text)).join(','), ...rows.map(r => r.map(csvSafeCell).join(','))];
       downloadBlob(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `${baseName}-${new Date().toISOString().slice(0, 10)}.csv`);
     }
     function exportTablePdf(title, theadId, tbodyId) {
@@ -1402,22 +1426,28 @@
       }, 'image/png');
     }
 
-    function exportCsv() { const rows = getSortedRows(currentFiltered).map(r => ({ ...r, 'ZONE': r._zone || '', 'RETAIL MANAGER': r._retailMgr || '', 'STORE MANAGER': r._storeMgr || '' })); const headers = [...ALL_HEADERS, 'ZONE', 'RETAIL MANAGER', 'STORE MANAGER']; const lines = [headers.map(h => `"${String(h).replace(/"/g, '""')}"`).join(','), ...rows.map(r => headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','))]; downloadBlob(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `sales-left-join-${new Date().toISOString().slice(0, 10)}.csv`); }
+    function exportCsv() { const rows = getSortedRows(currentFiltered).map(r => ({ ...r, 'ZONE': r._zone || '', 'RETAIL MANAGER': r._retailMgr || '', 'STORE MANAGER': r._storeMgr || '' })); const headers = [...ALL_HEADERS, 'ZONE', 'RETAIL MANAGER', 'STORE MANAGER']; const lines = [headers.map(csvSafeCell).join(','), ...rows.map(r => headers.map(h => csvSafeCell(r[h])).join(','))]; downloadBlob(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `sales-transactions-${new Date().toISOString().slice(0, 10)}.csv`); }
     function exportAdminCsv() { exportDomTableCsv('adminThead', 'adminTbody', 'designed-table'); }
     function hydrateFromCache() { try { const raw = localStorage.getItem(CACHE_KEY); if (!raw) return false; const c = JSON.parse(raw); if (!Array.isArray(c.rows) || !c.rows.length) return false; allRows = c.rows.map(normalizeRow); franchiseMap = new Map(Object.entries(c.franchises || {})); if (Array.isArray(c.extraRows)) setExtraData({ headers: c.extraHeaders || [], rows: c.extraRows }); attachRelationsToRows(); syncCascadingFilters(); render(); document.getElementById('status').textContent = `Cached (${allRows.length} rows) • Syncing live...`; return true; } catch { return false; } }
     function saveCache(salesRows) { try { const slim = salesRows.map(r => { const copy = { ...r }; delete copy._branchNorm; delete copy._search; delete copy._searchFull; delete copy._rel; delete copy._ew; delete copy._zone; delete copy._retailMgr; delete copy._storeMgr; delete copy._norm; return copy; }); localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), rows: slim, franchises: Object.fromEntries(franchiseMap), extraHeaders, extraRows: extraRows.slice(0, 2000) })); } catch {} }
+    let loadInProgress = false;
     async function loadData() {
+      if (loadInProgress) return;
+      loadInProgress = true;
+      try {
       const [salesRes, franchiseRes, extraRes] = await Promise.allSettled([fetch(API_URL, { cache: 'no-store' }), fetch(FRANCHISE_API_URL, { cache: 'no-store' }), fetch(EXTRA_API_URL, { cache: 'no-store' })]);
       if (salesRes.status !== 'fulfilled' || !salesRes.value.ok) throw new Error('Failed to load Sales API');
       const salesData = await salesRes.value.json(); if (salesData && salesData.ok === false) throw new Error(salesData.error || 'Sales API returned ok:false');
       allRows = extractRows(salesData).map(normalizeRow);
       let franchiseMsg = 'Franchise API synced';
       if (franchiseRes.status === 'fulfilled' && franchiseRes.value.ok) { try { buildFranchiseIndex(extractRows(JSON.parse(await franchiseRes.value.text()))); franchiseMsg = `${franchiseMap.size} stores linked`; } catch { franchiseMsg = 'Franchise auth/CORS block'; } } else { attachRelationsToRows(); franchiseMsg = 'Franchise API unavailable'; }
-      if (extraRes.status === 'fulfilled' && extraRes.value.ok) { try { setExtraData(await extraRes.value.json()); } catch {} }
+      let extraMsg = 'EW & CEHA: cached/stale';
+      if (extraRes.status === 'fulfilled' && extraRes.value.ok) { try { setExtraData(await extraRes.value.json()); extraMsg = `EW & CEHA: ${extraRows.length} rows`; } catch { extraMsg = 'EW & CEHA: parse error (previous data retained)'; } }
       saveCache(allRows); syncCascadingFilters(); render();
       await fetchPublishedDesigns();
       const ts = salesData.updatedAt ? new Date(salesData.updatedAt).toLocaleTimeString() : new Date().toLocaleTimeString();
-      document.getElementById('status').textContent = `Live synced at ${ts} • ${allRows.length} rows • ${franchiseMsg} • EW & CEHA: ${extraRows.length} rows`;
+      document.getElementById('status').textContent = `Live synced at ${ts} • ${allRows.length} rows • ${franchiseMsg} • ${extraMsg}`;
+      } finally { loadInProgress = false; }
     }
 
     initMultiSelects();
@@ -1437,10 +1467,24 @@
     const openAdminFlow = () => { if (isAdminUnlocked) { openDesignerModal(); return; } document.getElementById('adminPassInput').value = ''; document.getElementById('authError').textContent = ''; document.getElementById('authModal').classList.add('open'); document.getElementById('adminPassInput').focus(); };
     document.getElementById('openAdminBtn').addEventListener('click', openAdminFlow);
     document.getElementById('closeAuthBtn').addEventListener('click', () => document.getElementById('authModal').classList.remove('open'));
-    document.getElementById('unlockAdminBtn').addEventListener('click', () => { if (document.getElementById('adminPassInput').value === ADMIN_PASS) { isAdminUnlocked = true; document.getElementById('authModal').classList.remove('open'); openDesignerModal(); } else { document.getElementById('authError').textContent = 'Invalid password.'; } });
+    document.getElementById('unlockAdminBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('unlockAdminBtn');
+      const password = document.getElementById('adminPassInput').value;
+      if (!password) { document.getElementById('authError').textContent = 'Password enter karein.'; return; }
+      btn.disabled = true; btn.textContent = 'Verifying...';
+      try {
+        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'admin_login', password }) });
+        const data = await res.json();
+        if (!res.ok || data?.ok !== true || data?.authorized !== true || !data?.token) throw new Error(data?.error || 'Backend admin authentication is not configured.');
+        adminAuthToken = data.token;
+        isAdminUnlocked = true; document.getElementById('authModal').classList.remove('open'); openDesignerModal();
+      } catch (err) {
+        document.getElementById('authError').textContent = err.message || 'Admin login failed.';
+      } finally { btn.disabled = false; btn.textContent = 'Unlock Admin'; document.getElementById('adminPassInput').value = ''; }
+    });
     document.getElementById('adminPassInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('unlockAdminBtn').click(); });
     document.getElementById('closeDesignerBtn').addEventListener('click', () => document.getElementById('designerModal').classList.remove('open'));
-    document.getElementById('lockAdminBtn').addEventListener('click', () => { isAdminUnlocked = false; document.getElementById('designerModal').classList.remove('open'); });
+    document.getElementById('lockAdminBtn').addEventListener('click', () => { isAdminUnlocked = false; adminAuthToken = ''; document.getElementById('designerModal').classList.remove('open'); });
     document.getElementById('designSelector').addEventListener('change', e => { const f = adminStore.designs.find(d => d.id === e.target.value); if (f) openDesignerModal(f); });
     document.getElementById('newDesignBtn').addEventListener('click', () => openDesignerModal(makeDefaultDesign('d_' + Date.now(), `Custom Table ${adminStore.designs.length + 1}`)));
     document.getElementById('deleteDesignBtn').addEventListener('click', async () => {
