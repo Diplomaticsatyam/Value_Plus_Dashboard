@@ -382,7 +382,7 @@
         <div class="field">
           <label for="designJoinMode">Join / Data Mode</label>
           <select id="designJoinMode">
-            <option value="right_join">Right Join (Sales + Franchise ⇄ EW &amp; CEHA on Store Name)</option>
+            <option value="right_join">Right Join (Sales + Franchise ⇄ EW &amp; CEHA on Store + Month + Year)</option>
             <option value="sales_only">Sales Transactions Only</option>
             <option value="extra_only">EW &amp; CEHA Ach. Report Only</option>
           </select>
@@ -694,10 +694,48 @@
       attachRelationsToRows();
     }
     function getExtraStoreName(row) { return getLooseField(row, ['Store Name', 'StoreName', 'Store', 'BranchName', 'Branch Name', 'FRANCHISES/STORE NAME']); }
+    function monthNumber(value) {
+      const raw = cleanOpt(value).toLowerCase();
+      if (!raw) return 0;
+      const numeric = Number(raw);
+      if (Number.isInteger(numeric) && numeric >= 1 && numeric <= 12) return numeric;
+      const names = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+      const idx = names.findIndex(m => raw === m || raw.startsWith(m));
+      return idx >= 0 ? idx + 1 : 0;
+    }
+    function getExtraMonthYear(row) {
+      const month = monthNumber(getLooseField(row, ['Month', 'Month Name', 'Target Month']));
+      const yearText = getLooseField(row, ['Year', 'Target Year']);
+      const yearMatch = String(yearText).match(/(?:19|20|21)\d{2}/);
+      return { month, year: yearMatch ? Number(yearMatch[0]) : 0 };
+    }
+    function getSalesMonthYear(row) {
+      const dateText = cleanOpt(row?.InvDate);
+      let m = dateText.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (m) return { year: Number(m[1]), month: Number(m[2]) };
+      m = dateText.match(/^(\d{1,2})[-/]([A-Za-z]{3,})[-/](\d{4})$/);
+      if (m) return { year: Number(m[3]), month: monthNumber(m[2]) };
+      m = dateText.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+      if (m) return { year: Number(m[3]), month: Number(m[2]) };
+      return { year: 0, month: 0 };
+    }
+    function makeExtraJoinKey(storeName, month, year) {
+      const store = normKey(storeName);
+      return store && month >= 1 && month <= 12 && year ? `${store}|${year}|${String(month).padStart(2, '0')}` : '';
+    }
+    function getExtraJoinKey(row) {
+      const period = getExtraMonthYear(row);
+      return makeExtraJoinKey(getExtraStoreName(row), period.month, period.year);
+    }
+    function getSalesJoinKey(row) {
+      const period = getSalesMonthYear(row);
+      return makeExtraJoinKey(row?.BranchName, period.month, period.year);
+    }
     function attachRelationsToRows() {
       allRows.forEach(r => {
         const linked = r._branchNorm ? (franchiseMap.get(r._branchNorm) || null) : null;
-        const ewRow = r._branchNorm ? (extraMap.get(r._branchNorm) || null) : null;
+        const joinKey = getSalesJoinKey(r);
+        const ewRow = joinKey ? (extraMap.get(joinKey) || null) : null;
         r._rel = linked; r._ew = ewRow;
         r._zone = linked ? cleanOpt(linked.Zone) : ''; r._retailMgr = linked ? cleanOpt(linked.RetailManager) : ''; r._storeMgr = linked ? cleanOpt(linked.StoreManager) : '';
         r._searchFull = linked ? (r._search + ' ' + r._zone + ' ' + r._retailMgr + ' ' + r._storeMgr).toLowerCase() : r._search;
@@ -877,16 +915,20 @@
       const rows = extractRows(payload).map((r, i) => { if (Array.isArray(r)) { const o = {}, cols = headers.length ? headers : r.map((_, idx) => `Col ${idx + 1}`); cols.forEach((h, idx) => { o[h] = r[idx] ?? ''; }); return o; } return (r && typeof r === 'object') ? r : { Value: String(r ?? ''), Row: i + 1 }; });
       if (!headers.length && rows.length) { const ks = new Set(); rows.forEach(r => Object.keys(r).forEach(k => ks.add(k))); headers = [...ks]; }
       extraHeaders = headers; extraRows = rows; extraMap = new Map();
-      rows.forEach(r => { const key = normKey(getExtraStoreName(r)); if (key && !extraMap.has(key)) extraMap.set(key, r); });
+      rows.forEach(r => { const key = getExtraJoinKey(r); if (key && !extraMap.has(key)) extraMap.set(key, r); });
       computeExtraDateRange(payload, rows, headers); attachRelationsToRows();
     }
     function buildCombinedRightJoinRows(salesRows) {
       if (!extraMap.size) return salesRows;
-      const present = new Set(salesRows.map(r => r._branchNorm).filter(Boolean)), rightOnly = [];
+      const present = new Set(salesRows.map(getSalesJoinKey).filter(Boolean)), rightOnly = [];
       extraMap.forEach((ewRow, key) => {
         if (present.has(key)) return;
-        const linked = franchiseMap.get(key) || null;
-        const row = normalizeRow({ '#': '-', InvNo: '-', InvDate: extraDateRange.max || extraDateRange.min || '', BranchName: getExtraStoreName(ewRow) || key, Quantity: 0, 'Taxable Value': 0, 'Total Value': 0 }, rightOnly.length);
+        const storeName = getExtraStoreName(ewRow);
+        const period = getExtraMonthYear(ewRow);
+        const monthText = String(period.month).padStart(2, '0');
+        const placeholderDate = period.year && period.month ? `${period.year}-${monthText}-01` : '';
+        const linked = franchiseMap.get(normKey(storeName)) || null;
+        const row = normalizeRow({ '#': '-', InvNo: '-', InvDate: placeholderDate, BranchName: storeName || key, Quantity: 0, 'Taxable Value': 0, 'Total Value': 0 }, rightOnly.length);
         row._rel = linked; row._ew = ewRow; row._zone = linked ? cleanOpt(linked.Zone) : ''; row._retailMgr = linked ? cleanOpt(linked.RetailManager) : ''; row._storeMgr = linked ? cleanOpt(linked.StoreManager) : '';
         rightOnly.push(row);
       });
@@ -967,7 +1009,7 @@
       }
       const byStore = new Map();
       groupRows.forEach((r, idx) => {
-        const sk = r._branchNorm || normKey(getExtraStoreName(r)) || `__row_${idx}`;
+        const sk = isExtraOnly ? (getExtraJoinKey(r) || normKey(getExtraStoreName(r)) || `__row_${idx}`) : (getSalesJoinKey(r) || r._branchNorm || `__row_${idx}`);
         if (!byStore.has(sk)) {
           const rawVal = isExtraOnly ? r[field] : r._ew?.[field.slice(3)];
           byStore.set(sk, toNum(rawVal));
