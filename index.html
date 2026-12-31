@@ -1,4 +1,4 @@
-<!doctype html>
+  <!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -120,6 +120,7 @@
     .btn-primary { background: linear-gradient(135deg, var(--brand-blue-dark), var(--brand-blue)); color: #fff; box-shadow: 0 4px 12px rgba(45, 88, 167, 0.25); }
     .btn-secondary { background: #fff; color: var(--text); border-color: var(--border); }
     .btn-soft { background: #f1f9eb; color: #3d6f18; border-color: #bfe3a3; }
+    .btn-publish { background: linear-gradient(135deg, #3d6f18, var(--brand-green)); color: #fff; }
     .btn-admin { background: #0f172a; color: #f8fafc; border-color: rgba(122, 193, 67, 0.7); }
 
     .sync-toggle { height: 38px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.16); padding: 0 11px; border-radius: 10px; cursor: pointer; white-space: nowrap; }
@@ -368,6 +369,7 @@
       <div class="saved-designs-bar">
         <strong style="font-size:12px;color:var(--brand-blue-dark);">Saved Designs:</strong>
         <select id="designSelector" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border);background:#fff;"></select>
+        <span id="publishStatusText" class="meta-line" style="margin-left:auto;"></span>
       </div>
 
       <div class="admin-grid">
@@ -410,6 +412,7 @@
       <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;">
         <button id="hideAllDesignsBtn" class="btn-secondary" type="button">Hide Designed Tables</button>
         <button id="saveDesignBtn" class="btn-primary" type="button">Save &amp; Render Table</button>
+        <button id="publishDesignBtn" class="btn-publish" type="button">Publish to All Users</button>
       </div>
     </div>
   </div>
@@ -532,26 +535,77 @@
         sort: { key: '', dir: 'asc' }
       };
     }
+    function normalizeDesignsPayload(p) {
+      if (!p || !Array.isArray(p.designs) || !p.designs.length) return null;
+      p.designs.forEach(d => {
+        d.filters = Array.isArray(d.filters) ? d.filters : [];
+        d.calculated = Array.isArray(d.calculated) ? d.calculated.map(c => ({ ...c, filters: Array.isArray(c.filters) ? c.filters : [] })) : [];
+        d.columnOrder = Array.isArray(d.columnOrder) ? d.columnOrder : [];
+        d.sort = (d.sort && typeof d.sort === 'object') ? d.sort : { key: '', dir: 'asc' };
+      });
+      return { enabled: Boolean(p.enabled), activeId: p.activeId || p.designs[0].id, designs: p.designs, updatedAt: p.updatedAt || '' };
+    }
     function loadAdminStore() {
       try {
         const raw = localStorage.getItem(ADMIN_DESIGNS_KEY);
         if (raw) {
-          const p = JSON.parse(raw);
-          if (Array.isArray(p.designs) && p.designs.length) {
-            p.designs.forEach(d => {
-              d.filters = Array.isArray(d.filters) ? d.filters : [];
-              d.calculated = Array.isArray(d.calculated) ? d.calculated.map(c => ({ ...c, filters: Array.isArray(c.filters) ? c.filters : [] })) : [];
-              d.columnOrder = Array.isArray(d.columnOrder) ? d.columnOrder : [];
-              d.sort = (d.sort && typeof d.sort === 'object') ? d.sort : { key: '', dir: 'asc' };
-            });
-            return { enabled: Boolean(p.enabled), activeId: p.activeId || p.designs[0].id, designs: p.designs };
-          }
+          const parsed = normalizeDesignsPayload(JSON.parse(raw));
+          if (parsed) return parsed;
         }
       } catch {}
-      const d1 = makeDefaultDesign(); return { enabled: false, activeId: d1.id, designs: [d1] };
+      const d1 = makeDefaultDesign(); return { enabled: false, activeId: d1.id, designs: [d1], updatedAt: '' };
     }
     function saveAdminStore() { try { localStorage.setItem(ADMIN_DESIGNS_KEY, JSON.stringify(adminStore)); } catch {} }
     function getActiveDesign() { return adminStore.designs.find(d => d.id === adminStore.activeId) || adminStore.designs[0]; }
+
+    async function fetchPublishedDesigns() {
+      try {
+        const res = await fetch(`${API_URL}${API_URL.includes('?') ? '&' : '?'}action=get_designs`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const normalized = normalizeDesignsPayload(data);
+        if (normalized) {
+          adminStore = normalized;
+          saveAdminStore();
+          renderAdminDesignedTable();
+          const st = document.getElementById('publishStatusText');
+          if (st && normalized.updatedAt) st.textContent = `Published: ${new Date(normalized.updatedAt).toLocaleString()}`;
+        }
+      } catch {}
+    }
+
+    async function publishDesignsToCloud(storeObj) {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'publish_designs',
+          enabled: Boolean(storeObj.enabled),
+          activeId: storeObj.activeId,
+          designs: storeObj.designs
+        })
+      });
+      if (!res.ok) throw new Error('Failed to publish designs');
+      const data = await res.json().catch(() => ({ ok: true }));
+      if (data && data.ok === false) throw new Error(data.error || 'Publish rejected by server');
+      return data;
+    }
+
+    function collectDraftDesign() {
+      const dims = [...document.querySelectorAll('.adm-dim:checked')].map(cb => cb.value);
+      const existing = adminStore.designs.find(d => d.id === draftDesign.id);
+      return {
+        id: draftDesign.id || ('d_' + Date.now()),
+        title: document.getElementById('designTableName').value.trim() || 'Custom Designed Table',
+        joinMode: document.getElementById('designJoinMode').value,
+        dimensions: dims,
+        values: cloneDesign(draftDesign.values || []),
+        filters: cloneDesign(draftDesign.filters || []),
+        calculated: cloneDesign(draftDesign.calculated || []),
+        columnOrder: Array.isArray(draftDesign.columnOrder) ? draftDesign.columnOrder : (existing?.columnOrder || []),
+        sort: (draftDesign.sort && typeof draftDesign.sort === 'object') ? draftDesign.sort : (existing?.sort || { key: '', dir: 'asc' })
+      };
+    }
 
     function parseAnyDateToIso(val) {
       const s = String(val ?? '').trim(); if (!s) return '';
@@ -1361,6 +1415,7 @@
       if (franchiseRes.status === 'fulfilled' && franchiseRes.value.ok) { try { buildFranchiseIndex(extractRows(JSON.parse(await franchiseRes.value.text()))); franchiseMsg = `${franchiseMap.size} stores linked`; } catch { franchiseMsg = 'Franchise auth/CORS block'; } } else { attachRelationsToRows(); franchiseMsg = 'Franchise API unavailable'; }
       if (extraRes.status === 'fulfilled' && extraRes.value.ok) { try { setExtraData(await extraRes.value.json()); } catch {} }
       saveCache(allRows); syncCascadingFilters(); render();
+      await fetchPublishedDesigns();
       const ts = salesData.updatedAt ? new Date(salesData.updatedAt).toLocaleTimeString() : new Date().toLocaleTimeString();
       document.getElementById('status').textContent = `Live synced at ${ts} • ${allRows.length} rows • ${franchiseMsg} • EW & CEHA: ${extraRows.length} rows`;
     }
@@ -1388,7 +1443,15 @@
     document.getElementById('lockAdminBtn').addEventListener('click', () => { isAdminUnlocked = false; document.getElementById('designerModal').classList.remove('open'); });
     document.getElementById('designSelector').addEventListener('change', e => { const f = adminStore.designs.find(d => d.id === e.target.value); if (f) openDesignerModal(f); });
     document.getElementById('newDesignBtn').addEventListener('click', () => openDesignerModal(makeDefaultDesign('d_' + Date.now(), `Custom Table ${adminStore.designs.length + 1}`)));
-    document.getElementById('deleteDesignBtn').addEventListener('click', () => { if (adminStore.designs.length <= 1) return alert('At least one design must remain.'); adminStore.designs = adminStore.designs.filter(d => d.id !== draftDesign.id); adminStore.activeId = adminStore.designs[0].id; saveAdminStore(); openDesignerModal(getActiveDesign()); renderAdminDesignedTable(); });
+    document.getElementById('deleteDesignBtn').addEventListener('click', async () => {
+      if (adminStore.designs.length <= 1) return alert('At least one design must remain.');
+      adminStore.designs = adminStore.designs.filter(d => d.id !== draftDesign.id);
+      adminStore.activeId = adminStore.designs[0].id;
+      saveAdminStore();
+      openDesignerModal(getActiveDesign());
+      renderAdminDesignedTable();
+      try { await publishDesignsToCloud(adminStore); } catch {}
+    });
     document.getElementById('designJoinMode').addEventListener('change', e => { draftDesign.joinMode = e.target.value; draftDesign.title = document.getElementById('designTableName').value.trim() || draftDesign.title; openDesignerModal(draftDesign); });
 
     document.getElementById('openFilterModalBtn').addEventListener('click', () => openFilterModal('design', -1));
@@ -1422,32 +1485,58 @@
       document.getElementById('fieldModal').classList.remove('open');
       renderCalcCards();
     });
-    document.getElementById('hideAllDesignsBtn').addEventListener('click', () => { adminStore.enabled = false; saveAdminStore(); document.getElementById('designerModal').classList.remove('open'); renderAdminDesignedTable(); });
-    document.getElementById('saveDesignBtn').addEventListener('click', () => {
-      const dims = [...document.querySelectorAll('.adm-dim:checked')].map(cb => cb.value);
-      const existing = adminStore.designs.find(d => d.id === draftDesign.id);
-      const saved = {
-        id: draftDesign.id || ('d_' + Date.now()),
-        title: document.getElementById('designTableName').value.trim() || 'Custom Designed Table',
-        joinMode: document.getElementById('designJoinMode').value,
-        dimensions: dims,
-        values: cloneDesign(draftDesign.values || []),
-        filters: cloneDesign(draftDesign.filters || []),
-        calculated: cloneDesign(draftDesign.calculated || []),
-        columnOrder: Array.isArray(draftDesign.columnOrder) ? draftDesign.columnOrder : (existing?.columnOrder || []),
-        sort: (draftDesign.sort && typeof draftDesign.sort === 'object') ? draftDesign.sort : (existing?.sort || { key: '', dir: 'asc' })
-      };
-      const idx = adminStore.designs.findIndex(d => d.id === saved.id);
-      if (idx >= 0) adminStore.designs[idx] = saved; else adminStore.designs.push(saved);
-      adminStore.activeId = saved.id;
-      adminStore.enabled = true;
+
+    document.getElementById('hideAllDesignsBtn').addEventListener('click', async () => {
+      adminStore.enabled = false;
       saveAdminStore();
       document.getElementById('designerModal').classList.remove('open');
       renderAdminDesignedTable();
+      try { await publishDesignsToCloud(adminStore); } catch {}
     });
 
-    setInterval(() => { if (document.getElementById('autoSync').checked) loadData().catch(() => {}); }, 120000);
+    function applyDraftToStore(enableTable) {
+      const saved = collectDraftDesign();
+      const idx = adminStore.designs.findIndex(d => d.id === saved.id);
+      if (idx >= 0) adminStore.designs[idx] = saved; else adminStore.designs.push(saved);
+      adminStore.activeId = saved.id;
+      adminStore.enabled = Boolean(enableTable);
+      saveAdminStore();
+      renderAdminDesignedTable();
+      return saved;
+    }
+
+    document.getElementById('saveDesignBtn').addEventListener('click', () => {
+      applyDraftToStore(true);
+      document.getElementById('designerModal').classList.remove('open');
+    });
+
+    document.getElementById('publishDesignBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('publishDesignBtn');
+      const prevText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Publishing...';
+      try {
+        applyDraftToStore(true);
+        const resp = await publishDesignsToCloud(adminStore);
+        const ts = resp?.updatedAt ? new Date(resp.updatedAt).toLocaleTimeString() : new Date().toLocaleTimeString();
+        document.getElementById('publishStatusText').textContent = `Published at ${ts}`;
+        alert('Design published! Ab yeh sabhi users ko dikhega.');
+        document.getElementById('designerModal').classList.remove('open');
+      } catch (err) {
+        alert('Publish failed: ' + err.message + '. Check Apps Script doPost/doGet deployment.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    });
+
+    setInterval(() => {
+      if (!document.getElementById('autoSync').checked) return;
+      loadData().catch(() => {});
+      fetchPublishedDesigns().catch(() => {});
+    }, 120000);
     const hadCache = hydrateFromCache();
+    fetchPublishedDesigns().catch(() => {});
     loadData().catch(err => { if (!hadCache) document.getElementById('status').textContent = 'Error: ' + err.message; });
   </script>
 </body>
