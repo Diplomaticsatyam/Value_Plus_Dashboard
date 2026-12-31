@@ -6,6 +6,9 @@
   <title>VALUE PLUS — Sales Live Dashboard</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
+    .pagination-bar{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:10px 14px;border-top:1px solid #edf1f7;color:#64748b;font-size:12px;flex-wrap:wrap}
+    .pagination-bar button{border:1px solid #d7dfeb;background:#fff;border-radius:8px;padding:6px 11px;cursor:pointer;color:#24344d}
+    .pagination-bar button:disabled{opacity:.4;cursor:not-allowed}
     :root {
       --brand-blue: #2d58a7;
       --brand-blue-dark: #1e3f7d;
@@ -321,6 +324,7 @@
           <tbody id="adminTbody"></tbody>
         </table>
       </div>
+      <div id="adminPagination" class="pagination-bar"></div>
     </section>
 
     <section class="card table-card">
@@ -343,6 +347,7 @@
           <tbody id="tbody"></tbody>
         </table>
       </div>
+      <div id="salesPagination" class="pagination-bar"></div>
     </section>
   </div>
 
@@ -497,6 +502,8 @@
 
     let allRows = [], franchiseMap = new Map(), extraRows = [], extraHeaders = [], extraMap = new Map(), extraDateRange = { min: '', max: '', label: '' };
     let currentFiltered = [], showAllCols = false, sortState = { key: 'InvDate', dir: 'desc' }, charts = {}, searchTimer = 0, openMsKey = '';
+    const TABLE_PAGE_SIZE = 100;
+    let salesPage = 0, adminPage = 0, adminRenderToken = 0;
     // UI state only; backend must enforce authorization on publish_designs and other admin actions.
     let isAdminUnlocked = false, adminAuthToken = '', adminStore = loadAdminStore(), draftDesign = cloneDesign(getActiveDesign());
     let editingCalcIdx = -1, draftCalcFilters = [], filterTarget = 'design', editingFilterIdx = -1, draftFilter = null;
@@ -559,7 +566,11 @@
     function saveAdminStore() { try { localStorage.setItem(ADMIN_DESIGNS_KEY, JSON.stringify(adminStore)); } catch {} }
     function getActiveDesign() { return adminStore.designs.find(d => d.id === adminStore.activeId) || adminStore.designs[0]; }
 
+    let designsFetchInProgress = false;
     async function fetchPublishedDesigns() {
+      // Prevent duplicate design requests from startup, auto-sync and manual refresh.
+      if (designsFetchInProgress) return;
+      designsFetchInProgress = true;
       try {
         const res = await fetch(`${API_URL}${API_URL.includes('?') ? '&' : '?'}action=get_designs`, { cache: 'no-store' });
         if (!res.ok) return;
@@ -573,6 +584,7 @@
           if (st && normalized.updatedAt) st.textContent = `Published: ${new Date(normalized.updatedAt).toLocaleString()}`;
         }
       } catch {}
+      finally { designsFetchInProgress = false; }
     }
 
     async function publishDesignsToCloud(storeObj) {
@@ -696,6 +708,7 @@
     function getFilterDisplayValue(row, cfg) { return cfg.field === 'Zone' ? (row._zone || '') : cfg.field === 'RetailManager' ? (row._retailMgr || '') : cfg.field === 'StoreManager' ? (row._storeMgr || '') : (row[cfg.field] || ''); }
 
     function runFilterUpdate(rebuildOptions = true) {
+      salesPage = 0; adminPage = 0;
       if (rebuildOptions) syncCascadingFilters();
       render();
     }
@@ -822,15 +835,29 @@
       if (key.startsWith('ew:')) return row._ew?.[key.slice(3)] ?? '-';
       return row[key];
     }
-    function getSortedRows(rows) { const { key, dir } = sortState, mult = dir === 'asc' ? 1 : -1; return [...rows].sort((a, b) => NUMERIC_KEYS.has(key) ? (toNum(getRowColValue(a, key)) - toNum(getRowColValue(b, key))) * mult : String(getRowColValue(a, key) ?? '').localeCompare(String(getRowColValue(b, key) ?? '')) * mult); }
+    let sortedRowsSource = null, sortedRowsCache = null, sortedRowsKey = '', sortedRowsDir = '';
+    function getSortedRows(rows) { const { key, dir } = sortState; if (rows === sortedRowsSource && key === sortedRowsKey && dir === sortedRowsDir && sortedRowsCache) return sortedRowsCache; const mult = dir === 'asc' ? 1 : -1; sortedRowsCache = [...rows].sort((a, b) => NUMERIC_KEYS.has(key) ? (toNum(getRowColValue(a, key)) - toNum(getRowColValue(b, key))) * mult : String(getRowColValue(a, key) ?? '').localeCompare(String(getRowColValue(b, key) ?? '')) * mult); sortedRowsSource = rows; sortedRowsKey = key; sortedRowsDir = dir; return sortedRowsCache; }
     function getAllCols() { return [...ALL_HEADERS.map(h => ({ key: h, label: h.toUpperCase(), align: NUMERIC_KEYS.has(h) ? 'right' : 'left', currency: CURRENCY_KEYS.has(h) })), { key: 'rel:Zone', label: 'ZONE (BRANCH)', align: 'left' }, { key: 'rel:RetailManager', label: 'RETAIL MANAGER', align: 'left' }, { key: 'rel:StoreManager', label: 'STORE MANAGER', align: 'left' }]; }
+    function renderPagination(containerId, page, total, onPage) {
+      const el = document.getElementById(containerId); if (!el) return;
+      const pages = Math.max(1, Math.ceil(total / TABLE_PAGE_SIZE));
+      const safePage = Math.min(page, pages - 1);
+      const start = total ? safePage * TABLE_PAGE_SIZE + 1 : 0;
+      const end = Math.min(total, (safePage + 1) * TABLE_PAGE_SIZE);
+      el.innerHTML = `<span>Showing ${fmtNum(start)}–${fmtNum(end)} of ${fmtNum(total)}</span><button type="button" data-page="prev" ${safePage <= 0 ? 'disabled' : ''}>Previous</button><span>Page ${safePage + 1} / ${pages}</span><button type="button" data-page="next" ${safePage >= pages - 1 ? 'disabled' : ''}>Next</button>`;
+      el.querySelector('[data-page="prev"]').addEventListener('click', () => onPage(Math.max(0, safePage - 1)));
+      el.querySelector('[data-page="next"]').addEventListener('click', () => onPage(Math.min(pages - 1, safePage + 1)));
+    }
     function renderTable(rows) {
       const cols = showAllCols ? getAllCols() : BASE_COMPACT_COLS;
       document.getElementById('thead').innerHTML = `<tr>${cols.map(c => `<th class="${c.align === 'right' ? 'num' : ''}" data-key="${esc(c.key)}">${esc(c.label)}<span class="sort-ind">${sortState.key === c.key ? (sortState.dir === 'asc' ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr>`;
-      document.querySelectorAll('#thead th').forEach(th => th.addEventListener('click', () => { const key = th.dataset.key; sortState = sortState.key === key ? { key, dir: sortState.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: NUMERIC_KEYS.has(key) ? 'desc' : 'asc' }; renderTable(currentFiltered); }));
-      const sorted = getSortedRows(rows), frag = document.createDocumentFragment();
-      for (let i = 0; i < sorted.length; i++) {
-        const r = sorted[i], tr = document.createElement('tr');
+      document.querySelectorAll('#thead th').forEach(th => th.addEventListener('click', () => { const key = th.dataset.key; sortState = sortState.key === key ? { key, dir: sortState.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: NUMERIC_KEYS.has(key) ? 'desc' : 'asc' }; salesPage = 0; renderTable(currentFiltered); }));
+      const sorted = getSortedRows(rows);
+      const pageCount = Math.max(1, Math.ceil(sorted.length / TABLE_PAGE_SIZE)); salesPage = Math.min(salesPage, pageCount - 1);
+      const pageRows = sorted.slice(salesPage * TABLE_PAGE_SIZE, (salesPage + 1) * TABLE_PAGE_SIZE);
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < pageRows.length; i++) {
+        const r = pageRows[i], tr = document.createElement('tr');
         for (let cIdx = 0; cIdx < cols.length; cIdx++) {
           const c = cols[cIdx], raw = getRowColValue(r, c.key);
           const td = document.createElement('td');
@@ -841,8 +868,9 @@
         frag.appendChild(tr);
       }
       document.getElementById('tbody').replaceChildren(frag);
-      document.getElementById('tableSub').textContent = `Showing all ${fmtNum(rows.length)} matching rows`;
+      document.getElementById('tableSub').textContent = `${fmtNum(rows.length)} matching rows`;
       document.getElementById('toggleColsBtn').textContent = showAllCols ? `Compact view (${BASE_COMPACT_COLS.length} cols)` : `Show all ${getAllCols().length} cols`;
+      renderPagination('salesPagination', salesPage, sorted.length, next => { salesPage = next; renderTable(currentFiltered); });
     }
     function setExtraData(payload) {
       let headers = Array.isArray(payload?.headers) ? payload.headers.map(cleanOpt).filter(Boolean) : [];
@@ -1136,9 +1164,12 @@
         });
       }
 
+      const pageCount = Math.max(1, Math.ceil(outRows.length / TABLE_PAGE_SIZE)); adminPage = Math.min(adminPage, pageCount - 1);
+      const pageRows = outRows.slice(adminPage * TABLE_PAGE_SIZE, (adminPage + 1) * TABLE_PAGE_SIZE);
       const frag = document.createDocumentFragment();
-      outRows.forEach(r => { const tr = document.createElement('tr'); tr.innerHTML = headers.map(h => { const v = r[h.key]; if (!h.isNum) return `<td>${esc(v ?? '')}</td>`; return `<td class="num">${esc(h.calc ? formatCalcVal(v, h.calc) : fmtNum(v))}</td>`; }).join(''); frag.appendChild(tr); });
+      pageRows.forEach(r => { const tr = document.createElement('tr'); tr.innerHTML = headers.map(h => { const v = r[h.key]; if (!h.isNum) return `<td>${esc(v ?? '')}</td>`; return `<td class="num">${esc(h.calc ? formatCalcVal(v, h.calc) : fmtNum(v))}</td>`; }).join(''); frag.appendChild(tr); });
       document.getElementById('adminTbody').replaceChildren(frag);
+      renderPagination('adminPagination', adminPage, outRows.length, next => { adminPage = next; renderAdminDesignedTable(); });
     }
 
     function getDimensionFieldPool(mode) {
@@ -1290,7 +1321,9 @@
       const trend = [...sumBy(currentFiltered, 'InvDate')].sort((a, b) => a[0].localeCompare(b[0])); upsertTrendChart(trend.map(x => x[0]), trend.map(x => x[1]));
       const byStore = sumBy(currentFiltered, 'BranchName').slice(0, 10); upsertBarChart('branchChart', byStore.map(x => x[0]), byStore.map(x => x[1]), ['#2d58a7', '#3b6ec9', '#7ac143', '#5fa82e', '#1e3f7d', '#0284c7']);
       const byBrand = sumBy(currentFiltered, 'Brand').slice(0, 8); upsertBarChart('brandChart', byBrand.map(x => x[0]), byBrand.map(x => x[1]), ['#7ac143', '#2d58a7', '#0284c7', '#f59e0b', '#1e3f7d', '#569926', '#0ea5e9', '#d97706']);
-      renderTable(currentFiltered); renderAdminDesignedTable();
+      renderTable(currentFiltered);
+      const token = ++adminRenderToken;
+      requestAnimationFrame(() => setTimeout(() => { if (token === adminRenderToken) renderAdminDesignedTable(); }, 0));
     }
 
     function getTableDomData(theadId, tbodyId) {
@@ -1434,27 +1467,63 @@
     async function loadData() {
       if (loadInProgress) return;
       loadInProgress = true;
+      const statusEl = document.getElementById('status');
       try {
-      const [salesRes, franchiseRes, extraRes] = await Promise.allSettled([fetch(API_URL, { cache: 'no-store' }), fetch(FRANCHISE_API_URL, { cache: 'no-store' }), fetch(EXTRA_API_URL, { cache: 'no-store' })]);
-      if (salesRes.status !== 'fulfilled' || !salesRes.value.ok) throw new Error('Failed to load Sales API');
-      const salesData = await salesRes.value.json(); if (salesData && salesData.ok === false) throw new Error(salesData.error || 'Sales API returned ok:false');
-      allRows = extractRows(salesData).map(normalizeRow);
-      let franchiseMsg = 'Franchise API synced';
-      if (franchiseRes.status === 'fulfilled' && franchiseRes.value.ok) { try { buildFranchiseIndex(extractRows(JSON.parse(await franchiseRes.value.text()))); franchiseMsg = `${franchiseMap.size} stores linked`; } catch { franchiseMsg = 'Franchise auth/CORS block'; } } else { attachRelationsToRows(); franchiseMsg = 'Franchise API unavailable'; }
-      let extraMsg = 'EW & CEHA: cached/stale';
-      if (extraRes.status === 'fulfilled' && extraRes.value.ok) { try { setExtraData(await extraRes.value.json()); extraMsg = `EW & CEHA: ${extraRows.length} rows`; } catch { extraMsg = 'EW & CEHA: parse error (previous data retained)'; } }
-      saveCache(allRows); syncCascadingFilters(); render();
-      await fetchPublishedDesigns();
-      const ts = salesData.updatedAt ? new Date(salesData.updatedAt).toLocaleTimeString() : new Date().toLocaleTimeString();
-      document.getElementById('status').textContent = `Live synced at ${ts} • ${allRows.length} rows • ${franchiseMsg} • ${extraMsg}`;
-      } finally { loadInProgress = false; }
+        // Critical path: fetch and paint Sales first. Secondary datasets must not
+        // hold the main dashboard hostage when their endpoints are slow.
+        const salesRes = await fetch(API_URL, { cache: 'no-store' });
+        if (!salesRes.ok) throw new Error(`Sales API failed (HTTP ${salesRes.status})`);
+        const salesData = await salesRes.json();
+        if (salesData && salesData.ok === false) throw new Error(salesData.error || 'Sales API returned ok:false');
+
+        allRows = extractRows(salesData).map(normalizeRow);
+        attachRelationsToRows(); // Keep currently cached relation data while Sales refreshes.
+        syncCascadingFilters();
+        render();
+        saveCache(allRows);
+        const ts = salesData.updatedAt ? new Date(salesData.updatedAt).toLocaleTimeString() : new Date().toLocaleTimeString();
+        statusEl.textContent = `Sales live • ${allRows.length} rows • Loading store / EW & CEHA details...`;
+
+        // Load secondary sources concurrently only after the primary Sales view is visible.
+        const secondary = await Promise.allSettled([
+          fetch(FRANCHISE_API_URL, { cache: 'no-store' }).then(async res => {
+            if (!res.ok) throw new Error(`Franchise HTTP ${res.status}`);
+            return extractRows(JSON.parse(await res.text()));
+          }),
+          fetch(EXTRA_API_URL, { cache: 'no-store' }).then(async res => {
+            if (!res.ok) throw new Error(`EW & CEHA HTTP ${res.status}`);
+            return res.json();
+          })
+        ]);
+
+        let franchiseMsg = 'Franchise API unavailable (cached details retained)';
+        if (secondary[0].status === 'fulfilled') {
+          buildFranchiseIndex(secondary[0].value);
+          franchiseMsg = `${franchiseMap.size} stores linked`;
+        } else {
+          attachRelationsToRows();
+        }
+
+        let extraMsg = 'EW & CEHA unavailable (cached details retained)';
+        if (secondary[1].status === 'fulfilled') {
+          setExtraData(secondary[1].value);
+          extraMsg = `EW & CEHA: ${extraRows.length} rows`;
+        }
+
+        saveCache(allRows);
+        syncCascadingFilters();
+        render();
+        statusEl.textContent = `Live synced at ${ts} • ${allRows.length} rows • ${franchiseMsg} • ${extraMsg}`;
+      } finally {
+        loadInProgress = false;
+      }
     }
 
     initMultiSelects();
     ['fromDate', 'toDate'].forEach(id => document.getElementById(id).addEventListener('change', () => runFilterUpdate(true)));
     document.getElementById('applyBtn').addEventListener('click', () => runFilterUpdate(true));
     document.getElementById('resetBtn').addEventListener('click', () => { ['fromDate', 'toDate', 'searchBox'].forEach(id => { document.getElementById(id).value = ''; }); multiFilterEntries.forEach(([k, cfg]) => { cfg.selected.clear(); cfg.selectedNorm.clear(); updateMultiButton(k); }); runFilterUpdate(true); });
-    document.getElementById('searchBox').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runFilterUpdate(true), 40); });
+    document.getElementById('searchBox').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { salesPage = 0; runFilterUpdate(false); }, 180); });
     document.getElementById('toggleColsBtn').addEventListener('click', () => { showAllCols = !showAllCols; renderTable(currentFiltered); });
     document.getElementById('exportCsvBtn').addEventListener('click', exportCsv);
     document.getElementById('exportPdfBtn').addEventListener('click', () => exportTablePdf('Sales Transactions', 'thead', 'tbody'));
@@ -1576,12 +1645,14 @@
 
     setInterval(() => {
       if (!document.getElementById('autoSync').checked) return;
-      loadData().catch(() => {});
+      loadData().catch(err => { document.getElementById('status').textContent = 'Refresh error: ' + err.message; });
       fetchPublishedDesigns().catch(() => {});
     }, 120000);
     const hadCache = hydrateFromCache();
     fetchPublishedDesigns().catch(() => {});
-    loadData().catch(err => { if (!hadCache) document.getElementById('status').textContent = 'Error: ' + err.message; });
+    loadData().catch(err => {
+      document.getElementById('status').textContent = (hadCache ? 'Cached data shown • ' : '') + 'Sales refresh error: ' + err.message;
+    });
   </script>
 </body>
 </html>
