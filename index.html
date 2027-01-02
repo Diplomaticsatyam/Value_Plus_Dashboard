@@ -918,11 +918,31 @@
       rows.forEach(r => { const key = getExtraJoinKey(r); if (key && !extraMap.has(key)) extraMap.set(key, r); });
       computeExtraDateRange(payload, rows, headers); attachRelationsToRows();
     }
+    // Apply the dashboard's selected date range to month/year-based EW & CEHA rows.
+    // A target row is included when its calendar month overlaps the selected date range.
+    function isExtraRowInSelectedPeriod(row) {
+      const fromEl = document.getElementById('fromDate');
+      const toEl = document.getElementById('toDate');
+      const from = fromEl ? cleanOpt(fromEl.value) : '';
+      const to = toEl ? cleanOpt(toEl.value) : '';
+      if (!from && !to) return true;
+
+      const period = getExtraMonthYear(row);
+      if (!period.month || !period.year) return false;
+
+      const monthStart = `${period.year}-${String(period.month).padStart(2, '0')}-01`;
+      const lastDay = new Date(Date.UTC(period.year, period.month, 0)).getUTCDate();
+      const monthEnd = `${period.year}-${String(period.month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      if (from && monthEnd < from) return false;
+      if (to && monthStart > to) return false;
+      return true;
+    }
+
     function buildCombinedRightJoinRows(salesRows) {
       if (!extraMap.size) return salesRows;
       const present = new Set(salesRows.map(getSalesJoinKey).filter(Boolean)), rightOnly = [];
       extraMap.forEach((ewRow, key) => {
-        if (present.has(key)) return;
+        if (present.has(key) || !isExtraRowInSelectedPeriod(ewRow)) return;
         const storeName = getExtraStoreName(ewRow);
         const period = getExtraMonthYear(ewRow);
         const monthText = String(period.month).padStart(2, '0');
@@ -1139,7 +1159,14 @@
       document.getElementById('adminTableTitle').textContent = design.title || 'Custom Designed Table';
 
       const isExtraOnly = design.joinMode === 'extra_only';
-      let sourceRows = isExtraOnly ? extraRows : (design.joinMode === 'sales_only' ? currentFiltered : buildCombinedRightJoinRows(currentFiltered));
+      let sourceRows;
+      if (isExtraOnly) {
+        sourceRows = extraRows.filter(isExtraRowInSelectedPeriod);
+      } else if (design.joinMode === 'sales_only') {
+        sourceRows = currentFiltered;
+      } else {
+        sourceRows = buildCombinedRightJoinRows(currentFiltered);
+      }
       sourceRows = sourceRows.filter(r => passesDimensionFilters(r, design.filters || []));
 
       const dims = design.dimensions || [], vals = design.values || [], calcs = design.calculated || [];
